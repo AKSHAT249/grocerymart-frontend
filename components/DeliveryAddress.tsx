@@ -8,6 +8,7 @@ import { Loader2, MapPin, Plus, Trash2 } from "lucide-react";
 export const DELIVERY_LOCATION = "14th Avenue, Gaur City 2";
 
 export type DeliveryDetails = {
+  addressId: string;
   receiverName: string;
   receiverPhone: string;
   flatNumber: string;
@@ -15,6 +16,7 @@ export type DeliveryDetails = {
 };
 
 export const emptyDelivery: DeliveryDetails = {
+  addressId: "",
   receiverName: "",
   receiverPhone: "",
   flatNumber: "",
@@ -75,6 +77,7 @@ function asSavedAddress(row: SavedAddress & { recipient_number?: string }): Save
 
 function toDetails(address: SavedAddress): DeliveryDetails {
   return {
+    addressId: address.id,
     receiverName: address.recipient_name,
     receiverPhone: (address.recipient_phone || "").replace(/\D/g, "").slice(-10),
     flatNumber: address.recipient_flat_number,

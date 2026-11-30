@@ -3,12 +3,13 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Minus, Plus } from "lucide-react";
+import { Loader2, Minus, Plus } from "lucide-react";
 import { useDispatch, useSelector } from "react-redux";
+import axios from "axios";
+import { useAuth } from "@clerk/nextjs";
 import { RootState } from "@/lib/store";
 import { clearCart, decreaseQuantity, increaseQuantity } from "@/lib/features/cart/cartSlice";
 import DeliveryAddress, {
-  DELIVERY_LOCATION,
   emptyDelivery,
   isDeliveryComplete,
   type DeliveryDetails,
@@ -17,9 +18,7 @@ import Header from "@/components/Header";
 
 const shippingCharges = 0;
 const handlingCharges = 0;
-const WA_NUMBER = process.env.NEXT_PUBLIC_WA_NUMBER || "";
-const waLink = (msg: string) =>
-  `https://wa.me/${WA_NUMBER}?text=${encodeURIComponent(msg)}`;
+const apiBase = process.env.NEXT_PUBLIC_API_URL;
 
 const formatPrice = (price: number) =>
   `₹${price.toLocaleString("en-IN", {
@@ -27,40 +26,117 @@ const formatPrice = (price: number) =>
     maximumFractionDigits: 2,
   })}`;
 
+function OrderPlacedPop() {
+  return (
+    <main className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-white px-6 text-center text-gray-900">
+      <span
+        className="absolute h-3 w-3 rounded-full bg-green-300"
+        style={{ top: "32%", left: "30%", animation: "order-spark 0.7s ease-out both" }}
+      />
+      <span
+        className="absolute h-2.5 w-2.5 rounded-full bg-green-500"
+        style={{ top: "28%", right: "28%", animation: "order-spark 0.8s ease-out 0.1s both" }}
+      />
+      <span
+        className="absolute h-2 w-2 rounded-full bg-green-200"
+        style={{ bottom: "34%", left: "26%", animation: "order-spark 0.75s ease-out 0.15s both" }}
+      />
+      <span
+        className="absolute h-3 w-3 rounded-full bg-green-400"
+        style={{ bottom: "30%", right: "24%", animation: "order-spark 0.85s ease-out 0.05s both" }}
+      />
+      <div
+        className="flex h-28 w-28 items-center justify-center rounded-full bg-green-700 text-5xl text-white shadow-[0_16px_40px_rgba(21,128,61,0.35)]"
+        style={{ animation: "order-pop 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both" }}
+      >
+        ✓
+      </div>
+      <h1
+        className="mt-6 text-3xl font-bold"
+        style={{ animation: "order-rise 0.45s ease-out 0.25s both" }}
+      >
+        Order placed
+      </h1>
+      <p
+        className="mt-2 text-sm text-gray-500"
+        style={{ animation: "order-rise 0.45s ease-out 0.4s both" }}
+      >
+        Your groceries are on the way.
+      </p>
+    </main>
+  );
+}
+
+function orderError(error: unknown) {
+  if (axios.isAxiosError(error)) {
+    const message = error.response?.data?.message;
+    if (typeof message === "string" && message) return message;
+  }
+  if (error instanceof Error && error.message) return error.message;
+  return "Could not place the order.";
+}
+
 export default function CheckoutPage() {
   const dispatch = useDispatch();
   const router = useRouter();
+  const { getToken } = useAuth();
   const searchParams = useSearchParams();
   const orderPlaced = searchParams.get("placed") === "1";
   const [delivery, setDelivery] = useState<DeliveryDetails>(emptyDelivery);
   const [deliveryError, setDeliveryError] = useState("");
+  const [placing, setPlacing] = useState(false);
+  const [showSuccess, setShowSuccess] = useState(false);
   const cart = useSelector((state: RootState) => state.cart.items);
   const itemCount = cart.reduce((total, item) => total + item.quantity, 0);
   const subtotal = cart.reduce((total, item) => total + item.price * item.quantity, 0);
   const grandTotal = subtotal + shippingCharges + handlingCharges;
 
-  const placeOrder = () => {
-    if (!isDeliveryComplete(delivery)) {
-      setDeliveryError("Add the receiver name, phone, flat number, and tower.");
+  const placeOrder = async () => {
+    if (!isDeliveryComplete(delivery) || !delivery.addressId) {
+      setDeliveryError("Choose a saved address with the receiver name, phone, flat number, and tower.");
       return;
     }
 
-    const message = [
-      "New grocery order",
-      "",
-      ...cart.map((item) => `• ${item.name} x ${item.quantity}`),
-      "",
-      `Deliver to: ${delivery.receiverName.trim()}`,
-      `Phone: +91 ${delivery.receiverPhone}`,
-      `Flat ${delivery.flatNumber.trim()}, Tower ${delivery.tower.trim()}`,
-      DELIVERY_LOCATION,
-      "",
-      `Total to pay: ${formatPrice(grandTotal)}`,
-    ].join("\n");
+    setPlacing(true);
+    setDeliveryError("");
+    try {
+      const token = await getToken();
+      if (!token) {
+        setDeliveryError("Sign in again to place this order.");
+        return;
+      }
 
-    window.open(waLink(message), "_blank", "noopener,noreferrer");
-    dispatch(clearCart());
-    router.replace("/checkout?placed=1");
+      const response = await axios.post(
+        `${apiBase}/api/orders/place-order`,
+        {
+          cartItems: cart.map((item) => ({
+            id: item.id,
+            name: item.name,
+            price: Number(item.price),
+            quantity: item.quantity,
+            image: item.image,
+          })),
+          address_id: delivery.addressId,
+        },
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+
+      const orderId = response.data?.order?.id;
+      if (!orderId) {
+        setDeliveryError("The order was saved, but we couldn't open it.");
+        return;
+      }
+
+      setShowSuccess(true);
+      dispatch(clearCart());
+      window.setTimeout(() => {
+        router.replace(`/order-placed/${orderId}`);
+      }, 1700);
+    } catch (error) {
+      setDeliveryError(orderError(error));
+    } finally {
+      setPlacing(false);
+    }
   };
 
   useEffect(() => {
@@ -68,6 +144,10 @@ export default function CheckoutPage() {
       router.replace("/checkout");
     }
   }, [cart.length, orderPlaced, router]);
+
+  if (showSuccess) {
+    return <OrderPlacedPop />;
+  }
 
   if (orderPlaced && cart.length === 0) {
     return (
@@ -83,7 +163,7 @@ export default function CheckoutPage() {
           href="/"
           className="mt-6 rounded-xl bg-green-700 px-6 py-3 text-sm font-semibold text-white hover:bg-green-800"
         >
-          Back to store
+          Back to store 33
         </Link>
       </main>
       </>
@@ -104,7 +184,7 @@ export default function CheckoutPage() {
           href="/"
           className="mt-6 rounded-xl bg-green-700 px-6 py-3 text-sm font-semibold text-white hover:bg-green-800"
         >
-          Back to store
+          Back to store 11
         </Link>
       </main>
       </>
@@ -117,7 +197,7 @@ export default function CheckoutPage() {
     <main className="min-h-screen bg-gray-50 px-4 py-8 text-gray-900 sm:px-6">
       <div className="mx-auto max-w-6xl">
         <Link href="/" className="text-sm font-semibold text-green-700">
-          ← Back to store
+          ← Back to store 22
         </Link>
         <h1 className="mt-3 text-3xl font-bold">Checkout</h1>
         <p className="mt-2 text-gray-500">Review your groceries and the final bill.</p>
@@ -212,9 +292,11 @@ export default function CheckoutPage() {
             <button
               type="button"
               onClick={placeOrder}
-              className="mt-6 w-full rounded-xl bg-green-700 py-3.5 text-sm font-semibold text-white hover:bg-green-800"
+              disabled={placing}
+              className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-green-700 py-3.5 text-sm font-semibold text-white hover:bg-green-800 disabled:opacity-60"
             >
-              Place order · {formatPrice(grandTotal)}
+              {placing && <Loader2 size={16} className="animate-spin" />}
+              {placing ? "Placing order…" : `Place order · ${formatPrice(grandTotal)}`}
             </button>
           </aside>
         </div>
