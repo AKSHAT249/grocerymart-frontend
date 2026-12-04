@@ -1,12 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Bike, IndianRupee, Info, Search, ShoppingCart, Timer, X } from "lucide-react";
 import { addresses, orders } from "@/constants";
 import DateRangeFilter from "@/components/admin/DateRangeFilter";
 import { getDateRange } from "@/utils/dateFilters";
 
-const STATUS_LABEL = {
+type OrderStatus = "pending" | "accepted" | "preparing" | "out_for_delivery" | "delivered" | "cancelled";
+type DateRange = { startDate: string; endDate: string };
+type Tone = "green" | "violet" | "sky" | "amber";
+
+const STATUS_LABEL: Record<OrderStatus, string> = {
   pending: "Pending",
   accepted: "Accepted",
   preparing: "Preparing",
@@ -15,7 +19,7 @@ const STATUS_LABEL = {
   cancelled: "Cancelled",
 };
 
-const STATUS_STYLE = {
+const STATUS_STYLE: Record<OrderStatus, string> = {
   pending: "bg-orange-50 text-orange-600",
   accepted: "bg-indigo-50 text-indigo-600",
   preparing: "bg-amber-50 text-amber-600",
@@ -24,7 +28,7 @@ const STATUS_STYLE = {
   cancelled: "bg-rose-50 text-rose-600",
 };
 
-const FLOW = [
+const FLOW: [OrderStatus, string, string][] = [
   ["pending", "New / Pending", "Order received, awaiting review"],
   ["accepted", "Accepted", "Order accepted by admin"],
   ["preparing", "Preparing", "Items are being packed"],
@@ -33,9 +37,13 @@ const FLOW = [
   ["cancelled", "Cancelled", "Order has been cancelled"],
 ];
 
+function isOrderStatus(status: string): status is OrderStatus {
+  return status in STATUS_LABEL;
+}
+
 const addressById = Object.fromEntries(addresses.map((address) => [address.id, address]));
 
-function kolkataParts(iso) {
+function kolkataParts(iso: string) {
   const parts = new Intl.DateTimeFormat("en-IN", {
     timeZone: "Asia/Kolkata",
     year: "numeric",
@@ -45,7 +53,7 @@ function kolkataParts(iso) {
     minute: "2-digit",
     hour12: true,
   }).formatToParts(new Date(iso));
-  const get = (type) => parts.find((part) => part.type === type)?.value ?? "";
+  const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? "";
   return {
     key: `${get("year")}-${get("month")}-${get("day")}`,
     time: `${get("hour")}:${get("minute")} ${get("dayPeriod")}`,
@@ -57,22 +65,23 @@ function todayKey() {
   return kolkataParts(new Date().toISOString()).key;
 }
 
-function formatWhen(iso) {
+function formatWhen(iso: string) {
   const parts = kolkataParts(iso);
   if (parts.key === todayKey()) return `Today, ${parts.time}`;
   return `${parts.day}, ${parts.time}`;
 }
 
-function inDateRange(iso, range) {
+function inDateRange(iso: string, range: DateRange | null) {
+  if (!range) return false;
   const key = kolkataParts(iso).key;
   return key >= range.startDate && key <= range.endDate;
 }
 
-function rupee(amount) {
+function rupee(amount: number | string) {
   return `₹${Number(amount).toLocaleString("en-IN")}`;
 }
 
-function itemEmoji(name) {
+function itemEmoji(name: string) {
   const text = name.toLowerCase();
   if (text.includes("milk")) return "🥛";
   if (text.includes("egg")) return "🥚";
@@ -88,12 +97,12 @@ function itemEmoji(name) {
 }
 
 export default function OrdersPage() {
-  const [dateRange, setDateRange] = useState(() => getDateRange("today"));
+  const [dateRange, setDateRange] = useState<DateRange | null>(() => getDateRange("today"));
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
   const [openId, setOpenId] = useState("");
 
-  const applyDateRange = useCallback((range) => {
+  const applyDateRange = useCallback((range: DateRange | null) => {
     setDateRange(range);
   }, []);
 
@@ -112,7 +121,7 @@ export default function OrdersPage() {
           address?.phone_number.includes(term)
         );
       })
-      .sort((left, right) => new Date(right.created_at) - new Date(left.created_at));
+      .sort((left, right) => new Date(right.created_at).getTime() - new Date(left.created_at).getTime());
   }, [dateRange, query, status]);
 
   const summary = useMemo(() => {
@@ -224,8 +233,8 @@ export default function OrdersPage() {
               <div className="flex items-center justify-between gap-4 lg:w-64 lg:justify-end">
                 <div className="text-left lg:text-right">
                   <p className="text-lg font-bold">{rupee(order.total_amount)}</p>
-                  <span className={`mt-1 inline-flex rounded-full px-2.5 py-1 text-[11px] font-semibold ${STATUS_STYLE[order.status]}`}>
-                    {STATUS_LABEL[order.status]}
+                  <span className={`mt-1 inline-flex rounded-full px-2.5 py-1 text-[11px] font-semibold ${isOrderStatus(order.status) ? STATUS_STYLE[order.status] : ""}`}>
+                    {isOrderStatus(order.status) ? STATUS_LABEL[order.status] : order.status}
                   </span>
                   <p className="mt-1 text-xs text-gray-400">{formatWhen(order.created_at)}</p>
                 </div>
@@ -251,7 +260,7 @@ export default function OrdersPage() {
             <div className="flex items-start justify-between border-b border-gray-100 px-5 py-4">
               <div>
                 <p className="text-xs font-semibold text-gray-400">#{selected.id}</p>
-                <h3 className="mt-1 text-xl font-bold">{STATUS_LABEL[selected.status]}</h3>
+                <h3 className="mt-1 text-xl font-bold">{isOrderStatus(selected.status) ? STATUS_LABEL[selected.status] : selected.status}</h3>
                 <p className="text-sm text-gray-500">{formatWhen(selected.created_at)}</p>
               </div>
               <button type="button" aria-label="Close details" onClick={() => setOpenId("")} className="rounded-full p-2 text-gray-500 hover:bg-gray-100">
@@ -296,16 +305,17 @@ export default function OrdersPage() {
 function StatusInfo() {
   const [open, setOpen] = useState(false);
   const [shift, setShift] = useState(0);
-  const rootRef = useRef(null);
-  const panelRef = useRef(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return undefined;
 
-    const onPointerDown = (event) => {
-      if (!rootRef.current?.contains(event.target)) setOpen(false);
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node) || !rootRef.current?.contains(target)) setOpen(false);
     };
-    const onKeyDown = (event) => {
+    const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") setOpen(false);
     };
 
@@ -375,8 +385,18 @@ function StatusInfo() {
   );
 }
 
-function StatCard({ label, value, tone, icon }) {
-  const tones = {
+function StatCard({
+  label,
+  value,
+  tone,
+  icon,
+}: {
+  label: string;
+  value: string;
+  tone: Tone;
+  icon: ReactNode;
+}) {
+  const tones: Record<Tone, string> = {
     green: "bg-green-50 text-green-700",
     violet: "bg-violet-50 text-violet-700",
     sky: "bg-sky-50 text-sky-700",
