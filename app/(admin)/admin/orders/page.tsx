@@ -2,13 +2,30 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Bike, IndianRupee, Info, Search, ShoppingCart, Timer, X } from "lucide-react";
-import { addresses, orders } from "@/constants";
+import { addresses } from "@/constants";
 import DateRangeFilter from "@/components/admin/DateRangeFilter";
 import { getDateRange } from "@/utils/dateFilters";
+import api from "@/utils/axios";
 
 type OrderStatus = "pending" | "accepted" | "preparing" | "out_for_delivery" | "delivered" | "cancelled";
 type DateRange = { startDate: string; endDate: string };
 type Tone = "green" | "violet" | "sky" | "amber";
+type CartItem = { id: string; name: string; quantity: number; price: number };
+type OrderAddress = {
+  receiver_name?: string;
+  phone_number?: string;
+  flat_number?: string;
+  tower_name?: string;
+};
+type AdminOrder = {
+  id: string;
+  address_id: string;
+  cart_items: CartItem[];
+  total_amount: number | string;
+  created_at: string;
+  status: string;
+  address?: OrderAddress;
+};
 
 const STATUS_LABEL: Record<OrderStatus, string> = {
   pending: "Pending",
@@ -43,6 +60,85 @@ function isOrderStatus(status: string): status is OrderStatus {
 
 const addressById = Object.fromEntries(addresses.map((address) => [address.id, address]));
 
+function asOrderRows(payload: unknown): Record<string, unknown>[] {
+  if (Array.isArray(payload)) return payload as Record<string, unknown>[];
+  if (payload && typeof payload === "object") {
+    const record = payload as { orders?: unknown; data?: unknown; rows?: unknown };
+    if (Array.isArray(record.orders)) return record.orders as Record<string, unknown>[];
+    if (Array.isArray(record.data)) return record.data as Record<string, unknown>[];
+    if (Array.isArray(record.rows)) return record.rows as Record<string, unknown>[];
+  }
+  return [];
+}
+
+function readItems(value: unknown): CartItem[] {
+  let rows: unknown = value;
+  if (typeof value === "string") {
+    try {
+      rows = JSON.parse(value);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(rows)) return [];
+  return rows.map((item, index) => {
+    const row = item as Record<string, unknown>;
+    return {
+      id: String(row.id ?? index),
+      name: String(row.name ?? "Item"),
+      quantity: Number(row.quantity ?? 1),
+      price: Number(row.price ?? 0),
+    };
+  });
+}
+
+function readAddress(row: Record<string, unknown>): OrderAddress | undefined {
+  const nested = row.address;
+  if (nested && typeof nested === "object") {
+    const address = nested as Record<string, unknown>;
+    return {
+      receiver_name: String(address.receiver_name ?? address.recipient_name ?? ""),
+      phone_number: String(address.phone_number ?? address.recipient_phone ?? address.recipient_number ?? ""),
+      flat_number: String(address.flat_number ?? address.recipient_flat_number ?? ""),
+      tower_name: String(address.tower_name ?? address.recipient_tower_name ?? ""),
+    };
+  }
+
+  const fromRow: OrderAddress = {
+    receiver_name: String(row.receiver_name ?? row.recipient_name ?? ""),
+    phone_number: String(row.phone_number ?? row.recipient_phone ?? ""),
+    flat_number: String(row.flat_number ?? row.recipient_flat_number ?? ""),
+    tower_name: String(row.tower_name ?? row.recipient_tower_name ?? ""),
+  };
+  if (fromRow.receiver_name || fromRow.phone_number || fromRow.flat_number || fromRow.tower_name) {
+    return fromRow;
+  }
+
+  return addressById[String(row.address_id ?? "")];
+}
+
+function normalizeOrder(row: Record<string, unknown>): AdminOrder {
+  return {
+    id: String(row.id ?? ""),
+    address_id: String(row.address_id ?? ""),
+    cart_items: readItems(row.cart_items ?? row.cartItems),
+    total_amount: (row.total_amount as number | string | undefined) ?? (row.total as number | string | undefined) ?? 0,
+    created_at: String(row.created_at ?? ""),
+    status: String(row.status ?? "pending"),
+    address: readAddress(row),
+  };
+}
+
+function loadErrorMessage(error: unknown) {
+  if (error && typeof error === "object" && "response" in error) {
+    const response = (error as { response?: { status?: number; data?: { message?: unknown } } }).response;
+    const message = response?.data?.message;
+    if (typeof message === "string" && message) return message;
+    if (response?.status) return `Could not load orders (${response.status}).`;
+  }
+  return "Could not load orders.";
+}
+
 function kolkataParts(iso: string) {
   const parts = new Intl.DateTimeFormat("en-IN", {
     timeZone: "Asia/Kolkata",
@@ -66,13 +162,14 @@ function todayKey() {
 }
 
 function formatWhen(iso: string) {
+  if (!iso || Number.isNaN(new Date(iso).getTime())) return "";
   const parts = kolkataParts(iso);
   if (parts.key === todayKey()) return `Today, ${parts.time}`;
   return `${parts.day}, ${parts.time}`;
 }
 
 function inDateRange(iso: string, range: DateRange | null) {
-  if (!range) return false;
+  if (!range || !iso || Number.isNaN(new Date(iso).getTime())) return false;
   const key = kolkataParts(iso).key;
   return key >= range.startDate && key <= range.endDate;
 }
@@ -97,10 +194,47 @@ function itemEmoji(name: string) {
 }
 
 export default function OrdersPage() {
+  const [orders, setOrders] = useState<AdminOrder[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [dateRange, setDateRange] = useState<DateRange | null>(() => getDateRange("today"));
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
   const [openId, setOpenId] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadOrders() {
+      const token = localStorage.getItem("grocery_admin_token");
+      if (!token) {
+        setLoading(false);
+        setLoadError("Sign in again to see orders.");
+        return;
+      }
+
+      setLoading(true);
+      setLoadError("");
+      try {
+        const response = await api.get("/api/orders/admin/orders", {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (cancelled) return;
+        setOrders(asOrderRows(response.data).map(normalizeOrder).filter((order) => order.id));
+      } catch (error) {
+        if (cancelled) return;
+        setOrders([]);
+        setLoadError(loadErrorMessage(error));
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+
+    loadOrders();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const applyDateRange = useCallback((range: DateRange | null) => {
     setDateRange(range);
@@ -109,7 +243,6 @@ export default function OrdersPage() {
   const rows = useMemo(() => {
     const term = query.trim().toLowerCase();
     return orders
-      .map((order) => ({ ...order, address: addressById[order.address_id] }))
       .filter((order) => inDateRange(order.created_at, dateRange))
       .filter((order) => (status === "all" ? true : order.status === status))
       .filter((order) => {
@@ -117,12 +250,12 @@ export default function OrdersPage() {
         const address = order.address;
         return (
           order.id.toLowerCase().includes(term) ||
-          address?.receiver_name.toLowerCase().includes(term) ||
-          address?.phone_number.includes(term)
+          address?.receiver_name?.toLowerCase().includes(term) ||
+          address?.phone_number?.includes(term)
         );
       })
       .sort((left, right) => new Date(right.created_at).getTime() - new Date(left.created_at).getTime());
-  }, [dateRange, query, status]);
+  }, [dateRange, orders, query, status]);
 
   const summary = useMemo(() => {
     const inRange = orders.filter((order) => inDateRange(order.created_at, dateRange));
@@ -137,7 +270,7 @@ export default function OrdersPage() {
       onTheWay: onTheWay.length,
       collected,
     };
-  }, [dateRange]);
+  }, [dateRange, orders]);
 
   const selected = rows.find((order) => order.id === openId) ?? null;
 
@@ -186,7 +319,17 @@ export default function OrdersPage() {
       </div>
 
       <div className="mt-4 space-y-3">
-        {rows.length === 0 && (
+        {loading && (
+          <p className="rounded-2xl border border-gray-200 bg-white px-5 py-12 text-center text-sm text-gray-500">
+            Loading orders…
+          </p>
+        )}
+        {!loading && loadError && (
+          <p className="rounded-2xl border border-red-100 bg-white px-5 py-12 text-center text-sm text-red-600">
+            {loadError}
+          </p>
+        )}
+        {!loading && !loadError && rows.length === 0 && (
           <p className="rounded-2xl border border-gray-200 bg-white px-5 py-12 text-center text-sm text-gray-500">
             No orders match these filters.
           </p>
