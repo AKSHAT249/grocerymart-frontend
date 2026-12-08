@@ -2,7 +2,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Minus, Plus } from "lucide-react";
+import { Loader2, Minus, Plus } from "lucide-react";
 import DeliveryAddress, {
   emptyDelivery,
   isDeliveryComplete,
@@ -19,16 +19,20 @@ type CartItem = {
 
 type CheckoutProps = {
   cartItems: CartItem[];
-  onPlaceOrder: () => void;
+  onPlaceOrder: (addressId: string) => void | Promise<void>;
   onBack: () => void;
   onChangeQuantity: (id: string, amount: number) => void;
+  placing?: boolean;
+  placeError?: string;
 };
 
 export default function Checkout({
   cartItems,
   onPlaceOrder,
   onBack,
-  onChangeQuantity, 
+  onChangeQuantity,
+  placing = false,
+  placeError = "",
 }: CheckoutProps) {
   const subtotal = useMemo(
     () =>
@@ -210,17 +214,22 @@ export default function Checkout({
               🎉 Congratulations! Your delivery is free.
             </div>
 
+            {placeError && <p className="mt-6 text-sm text-red-600">{placeError}</p>}
+
             <button
+              type="button"
+              disabled={placing}
               onClick={() => {
-                if (!isDeliveryComplete(delivery)) {
-                  setDeliveryError("Add the receiver name, phone, flat number, and tower.");
+                if (!isDeliveryComplete(delivery) || !delivery.addressId) {
+                  setDeliveryError("Choose a saved address with the receiver name, phone, flat number, and tower.");
                   return;
                 }
-                onPlaceOrder();
+                onPlaceOrder(delivery.addressId);
               }}
-              className="w-full bg-green-600 hover:bg-green-700 text-white font-semibold rounded-xl py-3.5 mt-6 transition-colors"
+              className="inline-flex w-full items-center justify-center gap-2 bg-green-600 hover:bg-green-700 disabled:opacity-60 text-white font-semibold rounded-xl py-3.5 mt-6 transition-colors"
             >
-              Place an Order · {formatPrice(grandTotal)}
+              {placing && <Loader2 size={16} className="animate-spin" />}
+              {placing ? "Placing order…" : `Place an Order · ${formatPrice(grandTotal)}`}
             </button>
 
             <p className="text-xs text-gray-400 text-center mt-4">

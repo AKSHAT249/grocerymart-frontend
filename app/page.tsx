@@ -4,7 +4,8 @@
 import { useMemo, useState } from "react";
 import { useEffect } from "react";
 import axios from "axios";
-import { useSearchParams } from "next/navigation";
+import { useAuth } from "@clerk/nextjs";
+import { useRouter, useSearchParams } from "next/navigation";
 import ItemCard from "@/components/ItemCard";
 import Checkout from "@/components/Checkout";
 import CategoryCard from "@/components/CategoryCard";
@@ -35,19 +36,90 @@ interface Category {
   is_available: boolean;
 }
 
+function OrderPlacedPop() {
+  return (
+    <main className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-white px-6 text-center text-gray-900">
+      <span
+        className="absolute h-3 w-3 rounded-full bg-green-300"
+        style={{ top: "32%", left: "30%", animation: "order-spark 0.7s ease-out both" }}
+      />
+      <span
+        className="absolute h-2.5 w-2.5 rounded-full bg-green-500"
+        style={{ top: "28%", right: "28%", animation: "order-spark 0.8s ease-out 0.1s both" }}
+      />
+      <span
+        className="absolute h-2 w-2 rounded-full bg-green-200"
+        style={{ bottom: "34%", left: "26%", animation: "order-spark 0.75s ease-out 0.15s both" }}
+      />
+      <span
+        className="absolute h-3 w-3 rounded-full bg-green-400"
+        style={{ bottom: "30%", right: "24%", animation: "order-spark 0.85s ease-out 0.05s both" }}
+      />
+      <div
+        className="flex h-28 w-28 items-center justify-center rounded-full bg-green-700 text-5xl text-white shadow-[0_16px_40px_rgba(21,128,61,0.35)]"
+        style={{ animation: "order-pop 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both" }}
+      >
+        ✓
+      </div>
+      <h1
+        className="mt-6 text-3xl font-bold"
+        style={{ animation: "order-rise 0.45s ease-out 0.25s both" }}
+      >
+        Order placed
+      </h1>
+      <p
+        className="mt-2 text-sm text-gray-500"
+        style={{ animation: "order-rise 0.45s ease-out 0.4s both" }}
+      >
+        Your groceries are on the way.
+      </p>
+    </main>
+  );
+}
+
+function CategoryCardSkeleton() {
+  return (
+    <div className="flex flex-col items-center gap-2" aria-hidden>
+      <div className="aspect-square w-full animate-pulse rounded-2xl bg-gray-100" />
+      <div className="h-3 w-16 animate-pulse rounded-full bg-gray-100" />
+    </div>
+  );
+}
+
 export default function Home() {
   const dispatch = useDispatch();
+  const router = useRouter();
+  const { getToken } = useAuth();
   const searchParams = useSearchParams();
   const [search, setSearch] = useState("");
   const [cart, setCart] = useState<Record<string, number>>({});
   const [showCheckout, setShowCheckout] = useState(false);
+  const [placingOrder, setPlacingOrder] = useState(false);
+  const [orderError, setOrderError] = useState("");
+  const [placedOrderId, setPlacedOrderId] = useState<string | null>(null);
   const [allProducts, setAllProducts] = useState<Product[]>([]);
   const [allCategories, setAllCategories] = useState<Category[]>([]);
+  const [categoriesLoading, setCategoriesLoading] = useState(true);
   const [filteredProducts, setFilteredProducts] = useState<Product[]>([]);
   console.log(filteredProducts);
   const [cartCount, setCartCount] = useState(0);
   const [total, setTotal] = useState<number>(0);
 
+
+  useEffect(() => {
+    if (!placedOrderId) return;
+    if (window.sessionStorage.getItem("order-animation-done") === placedOrderId) {
+      setPlacedOrderId(null);
+      return;
+    }
+
+    const orderId = placedOrderId;
+    const timer = window.setTimeout(() => {
+      window.sessionStorage.setItem("order-animation-done", orderId);
+      router.replace(`/orders/${orderId}`);
+    }, 1700);
+    return () => window.clearTimeout(timer);
+  }, [placedOrderId, router]);
 
   useEffect(() => {
       const fetchAllProducts = async () => {
@@ -67,8 +139,13 @@ export default function Home() {
 
   useEffect(() => {
     const fetchCategories = async () => {
-      const response = await axios.get(`${process.env.NEXT_PUBLIC_API_URL}/api/categories/active`);
-      setAllCategories(response?.data?.data as Category[]);
+      await new Promise((resolve) => setTimeout(resolve, 12000));
+      try {
+        const response = await axios.get(`${process.env.NEXT_PUBLIC_API_URL}/api/categories/active`);
+        setAllCategories(response?.data?.data as Category[]);
+      } finally {
+        setCategoriesLoading(false);
+      }
     };
     fetchCategories();
   }, []);
@@ -133,13 +210,58 @@ export default function Home() {
     [cart, allProducts]
   );
 
+  async function placeOrder(addressId: string) {
+    setOrderError("");
+    setPlacingOrder(true);
+    try {
+      const token = await getToken();
+      if (!token) {
+        setOrderError("Sign in again to place this order.");
+        return;
+      }
+
+      const response = await axios.post(
+        `${process.env.NEXT_PUBLIC_API_URL}/api/orders/place-order`,
+        {
+          address_id: addressId,
+          cartItems,
+        },
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+
+      const orderId = response.data?.order?.id;
+      if (!orderId) {
+        setOrderError("The order was saved, but we couldn't open it.");
+        return;
+      }
+
+      setCart({});
+      setPlacedOrderId(orderId);
+    } catch (error) {
+      const message = axios.isAxiosError(error) ? error.response?.data?.message : "";
+      setOrderError(typeof message === "string" && message ? message : "Could not place the order.");
+    } finally {
+      setPlacingOrder(false);
+    }
+  }
+
+  const showOrderAnimation =
+    placedOrderId !== null &&
+    (typeof window === "undefined" || window.sessionStorage.getItem("order-animation-done") !== placedOrderId);
+
+  if (showOrderAnimation) {
+    return <OrderPlacedPop />;
+  }
+
   if (showCheckout) {
     return (
       <Checkout
         cartItems={cartItems}
         onBack={() => setShowCheckout(false)}
-        onPlaceOrder={() => alert("Order placed! 111111111")}
+        onPlaceOrder={placeOrder}
         onChangeQuantity={changeQuantity}
+        placing={placingOrder}
+        placeError={orderError}
       />
     );
   }
@@ -166,14 +288,16 @@ export default function Home() {
       <section className="mx-auto max-w-7xl px-4 pt-8 sm:px-6">
         {!search.trim() && (
         <div className="grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-7">
-          {allCategories.map((item) => (
-            <CategoryCard
-              key={item.id}
-              id={item.id}
-              name={item.name}
-              imageUrl={item.image_url || ""}
-            />
-          ))}
+          {categoriesLoading
+            ? Array.from({ length: 7 }, (_, index) => <CategoryCardSkeleton key={index} />)
+            : allCategories.map((item) => (
+                <CategoryCard
+                  key={item.id}
+                  id={item.id}
+                  name={item.name}
+                  imageUrl={item.image_url || ""}
+                />
+              ))}
         </div>
         )}
 
