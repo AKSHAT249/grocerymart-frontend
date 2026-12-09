@@ -30,28 +30,22 @@ api.interceptors.response.use(
     (response) => response,
     (error) => {
         if (error.response?.status === 401 && typeof window !== "undefined") {
-
             const currentPath = window.location.pathname;
-
-            // Avoid repeated redirects
-            if (currentPath === "/admin/login" || currentPath === "/login") {
+            if (currentPath === "/admin/login") {
                 return Promise.reject(error);
             }
 
+            const message = error.response?.data?.message;
+            const adminTokenRejected =
+                message === "Session expired. Please login again." ||
+                message === "Invalid authentication token." ||
+                message === "Access denied. Token is required.";
             const adminToken = localStorage.getItem("grocery_admin_token");
 
-            if (adminToken) {
-                // Admin session expired
+            if (adminToken && adminTokenRejected) {
                 localStorage.removeItem("grocery_admin_token");
-
                 toast.error("Admin session expired. Please login again.");
-
                 window.location.href = "/admin/login";
-            } else {
-                // Customer session expired
-                toast.error("Session expired. Please login again.");
-
-                window.location.href = "/login";
             }
         }
 

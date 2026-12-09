@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Bike, IndianRupee, Info, Search, ShoppingCart, Timer, X } from "lucide-react";
-import { addresses } from "@/constants";
+import dayjs from "dayjs";
 import DateRangeFilter from "@/components/admin/DateRangeFilter";
-import { getDateRange } from "@/utils/dateFilters";
+import { TIMEZONE } from "@/utils/dateFilters";
 import api from "@/utils/axios";
 
 type OrderStatus = "pending" | "accepted" | "preparing" | "out_for_delivery" | "delivered" | "cancelled";
@@ -45,6 +45,15 @@ const STATUS_STYLE: Record<OrderStatus, string> = {
   cancelled: "bg-rose-50 text-rose-600",
 };
 
+const STATUS_BORDER: Record<OrderStatus, string> = {
+  pending: "border-l-orange-400",
+  accepted: "border-l-indigo-400",
+  preparing: "border-l-amber-400",
+  out_for_delivery: "border-l-sky-400",
+  delivered: "border-l-green-600",
+  cancelled: "border-l-rose-400",
+};
+
 const FLOW: [OrderStatus, string, string][] = [
   ["pending", "New / Pending", "Order received, awaiting review"],
   ["accepted", "Accepted", "Order accepted by admin"],
@@ -57,8 +66,6 @@ const FLOW: [OrderStatus, string, string][] = [
 function isOrderStatus(status: string): status is OrderStatus {
   return status in STATUS_LABEL;
 }
-
-const addressById = Object.fromEntries(addresses.map((address) => [address.id, address]));
 
 function asOrderRows(payload: unknown): Record<string, unknown>[] {
   if (Array.isArray(payload)) return payload as Record<string, unknown>[];
@@ -113,8 +120,6 @@ function readAddress(row: Record<string, unknown>): OrderAddress | undefined {
   if (fromRow.receiver_name || fromRow.phone_number || fromRow.flat_number || fromRow.tower_name) {
     return fromRow;
   }
-
-  return addressById[String(row.address_id ?? "")];
 }
 
 function normalizeOrder(row: Record<string, unknown>): AdminOrder {
@@ -136,6 +141,7 @@ function loadErrorMessage(error: unknown) {
     if (typeof message === "string" && message) return message;
     if (response?.status) return `Could not load orders (${response.status}).`;
   }
+  if (error instanceof Error && error.message) return error.message;
   return "Could not load orders.";
 }
 
@@ -168,11 +174,39 @@ function formatWhen(iso: string) {
   return `${parts.day}, ${parts.time}`;
 }
 
-function inDateRange(iso: string, range: DateRange | null) {
-  if (!range || !iso || Number.isNaN(new Date(iso).getTime())) return false;
-  const key = kolkataParts(iso).key;
-  return key >= range.startDate && key <= range.endDate;
+function orderDayKey(iso: string) {
+  if (!iso || Number.isNaN(new Date(iso).getTime())) return "";
+  return kolkataParts(iso).key;
 }
+
+function ordersInRange(list: AdminOrder[], range: DateRange) {
+  return list.filter((order) => {
+    const key = orderDayKey(order.created_at);
+    return key >= range.startDate && key <= range.endDate;
+  });
+}
+
+function rangeKey(range: DateRange) {
+  return `${range.startDate}|${range.endDate}`;
+}
+
+function covers(window: DateRange, range: DateRange) {
+  return range.startDate >= window.startDate && range.endDate <= window.endDate;
+}
+
+function pastMonthWindow(): DateRange {
+  const today = dayjs().tz(TIMEZONE).startOf("day");
+  return {
+    startDate: today.subtract(1, "month").format("YYYY-MM-DD"),
+    endDate: today.format("YYYY-MM-DD"),
+  };
+}
+
+function wait(ms: number) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+type OrderWindow = { startDate: string; endDate: string; orders: AdminOrder[] };
 
 function rupee(amount: number | string) {
   return `₹${Number(amount).toLocaleString("en-IN")}`;
@@ -195,55 +229,98 @@ function itemEmoji(name: string) {
 
 export default function OrdersPage() {
   const [orders, setOrders] = useState<AdminOrder[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [pending, setPending] = useState(true);
+  const [showSkeleton, setShowSkeleton] = useState(false);
   const [loadError, setLoadError] = useState("");
-  const [dateRange, setDateRange] = useState<DateRange | null>(() => getDateRange("today"));
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
   const [openId, setOpenId] = useState("");
+  const monthCache = useRef<OrderWindow | null>(null);
+  const rangeCache = useRef(new Map<string, AdminOrder[]>());
+  const requestId = useRef(0);
+  const lastRange = useRef<DateRange | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
+  const applyDateRange = useCallback(async (range: DateRange | null) => {
+    if (!range?.startDate || !range?.endDate) return;
+    lastRange.current = range;
+    const id = ++requestId.current;
 
-    async function loadOrders() {
-      const token = localStorage.getItem("grocery_admin_token");
-      if (!token) {
-        setLoading(false);
-        setLoadError("Sign in again to see orders.");
-        return;
-      }
-
-      setLoading(true);
+    const month = monthCache.current;
+    if (month && covers(month, range)) {
+      setOrders(ordersInRange(month.orders, range));
       setLoadError("");
-      try {
-        const response = await api.get("/api/orders/admin/orders", {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (cancelled) return;
-        setOrders(asOrderRows(response.data).map(normalizeOrder).filter((order) => order.id));
-      } catch (error) {
-        if (cancelled) return;
-        setOrders([]);
-        setLoadError(loadErrorMessage(error));
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
+      setPending(false);
+      setShowSkeleton(false);
+      return;
     }
 
-    loadOrders();
-    return () => {
-      cancelled = true;
-    };
+    const saved = rangeCache.current.get(rangeKey(range));
+    if (saved) {
+      setOrders(saved);
+      setLoadError("");
+      setPending(false);
+      setShowSkeleton(false);
+      return;
+    }
+
+    setPending(true);
+    setLoadError("");
+    const started = Date.now();
+    const timer = window.setTimeout(() => {
+      if (requestId.current === id) setShowSkeleton(true);
+    }, 200);
+
+    try {
+      const token = localStorage.getItem("grocery_admin_token");
+      if (!token) throw new Error("Sign in again to see orders.");
+      const seed = pastMonthWindow();
+      const fetchWindow = !monthCache.current && covers(seed, range) ? seed : range;
+      const response = await api.get("/api/orders/fetch-all-orders", {
+        params: { startDate: fetchWindow.startDate, endDate: fetchWindow.endDate },
+      });
+      if (requestId.current !== id) return;
+      const next = asOrderRows(response.data).map(normalizeOrder).filter((order) => order.id);
+      if (!monthCache.current && fetchWindow === seed) {
+        monthCache.current = { ...fetchWindow, orders: next };
+      } else if (!monthCache.current) {
+        monthCache.current = { startDate: range.startDate, endDate: range.endDate, orders: next };
+      } else {
+        rangeCache.current.set(rangeKey(range), next);
+      }
+      const elapsed = Date.now() - started;
+      if (elapsed >= 200 && elapsed - 200 < 400) await wait(400 - (elapsed - 200));
+      if (requestId.current !== id) return;
+      const cachedMonth = monthCache.current;
+      setOrders(cachedMonth && covers(cachedMonth, range) ? ordersInRange(cachedMonth.orders, range) : next);
+      setShowSkeleton(false);
+      setPending(false);
+    } catch (error) {
+      if (requestId.current !== id) return;
+      setOrders([]);
+      setShowSkeleton(false);
+      setPending(false);
+      setLoadError(loadErrorMessage(error));
+    } finally {
+      window.clearTimeout(timer);
+    }
   }, []);
 
-  const applyDateRange = useCallback((range: DateRange | null) => {
-    setDateRange(range);
-  }, []);
+  const retry = () => {
+    const range = lastRange.current;
+    if (!range) return;
+    rangeCache.current.delete(rangeKey(range));
+    if (
+      monthCache.current?.startDate === range.startDate &&
+      monthCache.current?.endDate === range.endDate
+    ) {
+      monthCache.current = null;
+    }
+    applyDateRange(range);
+  };
 
   const rows = useMemo(() => {
     const term = query.trim().toLowerCase();
     return orders
-      .filter((order) => inDateRange(order.created_at, dateRange))
       .filter((order) => (status === "all" ? true : order.status === status))
       .filter((order) => {
         if (!term) return true;
@@ -255,27 +332,23 @@ export default function OrdersPage() {
         );
       })
       .sort((left, right) => new Date(right.created_at).getTime() - new Date(left.created_at).getTime());
-  }, [dateRange, orders, query, status]);
+  }, [orders, query, status]);
 
   const summary = useMemo(() => {
-    const inRange = orders.filter((order) => inDateRange(order.created_at, dateRange));
-    const pending = inRange.filter((order) => ["pending", "accepted", "preparing"].includes(order.status));
-    const onTheWay = inRange.filter((order) => order.status === "out_for_delivery");
-    const collected = inRange
+    const pending = orders.filter((order) => ["pending", "accepted", "preparing"].includes(order.status));
+    const onTheWay = orders.filter((order) => order.status === "out_for_delivery");
+    const collected = orders
       .filter((order) => order.status === "delivered")
       .reduce((sum, order) => sum + Number(order.total_amount), 0);
     return {
-      total: inRange.length,
+      total: orders.length,
       pending: pending.length,
       onTheWay: onTheWay.length,
       collected,
     };
-  }, [dateRange, orders]);
+  }, [orders]);
 
   const selected = rows.find((order) => order.id === openId) ?? null;
-
-  console.log("summary", summary);
-  console.log("rows", rows);
 
   return (
     <div className="-m-4 min-h-full bg-[#f6f5fb] p-4 text-gray-900 sm:-m-6 sm:p-6">
@@ -283,6 +356,11 @@ export default function OrdersPage() {
         <div className="shrink-0">
           <div className="flex items-center gap-2">
             <h2 className="text-2xl font-bold">Orders Dashboard</h2>
+            {pending ? (
+              <span className="skeleton-shimmer inline-block h-3.5 w-8 rounded" />
+            ) : (
+              <span className="text-sm font-medium text-gray-400">{orders.length}</span>
+            )}
             <StatusInfo />
           </div>
           <p className="mt-1 text-sm text-gray-500">Track and manage all orders in real-time.</p>
@@ -291,10 +369,10 @@ export default function OrdersPage() {
       </div>
 
       <div className="mt-5 grid grid-cols-2 gap-3 xl:grid-cols-4">
-        <StatCard label="Orders" value={String(summary.total)} tone="green" icon={<ShoppingCart size={18} />} />
-        <StatCard label="Pending Orders" value={String(summary.pending).padStart(2, "0")} tone="violet" icon={<Timer size={18} />} />
-        <StatCard label="Out for Delivery" value={String(summary.onTheWay).padStart(2, "0")} tone="sky" icon={<Bike size={18} />} />
-        <StatCard label="Amount Collected" value={rupee(summary.collected)} tone="amber" icon={<IndianRupee size={18} />} />
+        <StatCard label="Orders" value={String(summary.total)} tone="green" icon={<ShoppingCart size={18} />} loading={pending} />
+        <StatCard label="Pending Orders" value={String(summary.pending).padStart(2, "0")} tone="violet" icon={<Timer size={18} />} loading={pending} />
+        <StatCard label="Out for Delivery" value={String(summary.onTheWay).padStart(2, "0")} tone="sky" icon={<Bike size={18} />} loading={pending} />
+        <StatCard label="Amount Collected" value={rupee(summary.collected)} tone="amber" icon={<IndianRupee size={18} />} loading={pending} />
       </div>
 
       <div className="mt-4 flex flex-col gap-3 sm:flex-row">
@@ -321,73 +399,86 @@ export default function OrdersPage() {
         </select>
       </div>
 
-      <div className="mt-4 space-y-3">
-        {loading && (
-          <p className="rounded-2xl border border-gray-200 bg-white px-5 py-12 text-center text-sm text-gray-500">
-            Loading orders…
+      <div className="mt-4 space-y-2.5" aria-busy={showSkeleton}>
+        {showSkeleton && (
+          <>
+            <p className="sr-only">Loading orders</p>
+            {Array.from({ length: 6 }, (_, index) => (
+              <OrderCardSkeleton key={index} index={index} />
+            ))}
+          </>
+        )}
+        {!showSkeleton && !pending && loadError && (
+          <div className="rounded-[10px] border border-red-100 bg-white px-3 py-4 text-sm text-red-600">
+            <p>{loadError}</p>
+            <button
+              type="button"
+              onClick={retry}
+              className="mt-3 h-8 rounded-lg border border-red-200 px-3 text-xs font-semibold text-red-700 hover:bg-red-50"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+        {!showSkeleton && !pending && !loadError && orders.length === 0 && (
+          <p className="rounded-[10px] border border-gray-200 bg-white px-3 py-4 text-sm text-gray-500">
+            No orders for this range. Try another date or change the filters.
           </p>
         )}
-        {!loading && loadError && (
-          <p className="rounded-2xl border border-red-100 bg-white px-5 py-12 text-center text-sm text-red-600">
-            {loadError}
-          </p>
-        )}
-        {!loading && !loadError && rows.length === 0 && (
-          <p className="rounded-2xl border border-gray-200 bg-white px-5 py-12 text-center text-sm text-gray-500">
+        {!showSkeleton && !pending && !loadError && orders.length > 0 && rows.length === 0 && (
+          <p className="rounded-[10px] border border-gray-200 bg-white px-3 py-4 text-sm text-gray-500">
             No orders match these filters.
           </p>
         )}
-        {rows.map((order) => {
-          const preview = order.cart_items.slice(0, 3);
-          const extra = order.cart_items.length - preview.length;
+        {!showSkeleton && !pending && !loadError && rows.map((order) => {
+          const preview = order.cart_items.slice(0, 2);
+          const units = order.cart_items.reduce((sum, item) => sum + item.quantity, 0);
           const address = order.address;
+          const border = isOrderStatus(order.status) ? STATUS_BORDER[order.status] : "border-l-gray-300";
           return (
             <article
               key={order.id}
-              className="flex flex-col gap-4 rounded-2xl border border-gray-200 bg-white p-4 lg:flex-row lg:items-center"
+              className={`flex min-h-[168px] flex-col gap-2.5 rounded-[10px] border border-gray-200 border-l-[3px] bg-white p-3 ${border}`}
             >
-              <div className="min-w-0 lg:w-64">
-                <p className="text-xs font-semibold text-gray-400">#{order.id}</p>
-                <div className="mt-2 flex items-center gap-3">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-green-50 text-sm font-bold text-green-700">
-                    {address?.receiver_name?.slice(0, 1) ?? "?"}
-                  </span>
-                  <div className="min-w-0">
-                    <p className="truncate font-semibold">{address?.receiver_name ?? "Unknown receiver"}</p>
-                    <p className="text-xs text-gray-500">+91 {address?.phone_number ?? "—"}</p>
-                  </div>
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold">#{order.id}</p>
+                  <p className="text-xs text-gray-400">{formatWhen(order.created_at)}</p>
                 </div>
-                <p className="mt-2 text-xs text-gray-500">
-                  Tower {address?.tower_name ?? "—"}, Flat {address?.flat_number ?? "—"}
-                </p>
+                <span className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold ${isOrderStatus(order.status) ? STATUS_STYLE[order.status] : "bg-gray-100 text-gray-600"}`}>
+                  {isOrderStatus(order.status) ? STATUS_LABEL[order.status] : order.status}
+                </span>
               </div>
-
-              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                {preview.map((item) => (
-                  <span
-                    key={`${order.id}-${item.id}`}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-gray-50 px-2 py-1.5 text-xs text-gray-600"
-                  >
-                    <span className="text-base leading-none">{itemEmoji(item.name)}</span>
-                    <span className="max-w-24 truncate">{item.name}</span>
-                    <span className="font-semibold text-gray-800">x{item.quantity}</span>
-                  </span>
-                ))}
-                {extra > 0 && <span className="text-xs font-medium text-gray-400">+{extra} more</span>}
-              </div>
-
-              <div className="flex items-center justify-between gap-4 lg:w-64 lg:justify-end">
-                <div className="text-left lg:text-right">
+              <div className="grid flex-1 grid-cols-1 gap-2.5 sm:grid-cols-3">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium">{address?.receiver_name || "Unknown receiver"}</p>
+                  <p className="truncate text-xs text-gray-500">+91 {address?.phone_number || "—"}</p>
+                  <p className="truncate text-xs text-gray-500">
+                    Tower {address?.tower_name || "—"}, Flat {address?.flat_number || "—"}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-gray-500">{units} units · {order.cart_items.length} items</p>
                   <p className="text-lg font-bold">{rupee(order.total_amount)}</p>
-                  <span className={`mt-1 inline-flex rounded-full px-2.5 py-1 text-[11px] font-semibold ${isOrderStatus(order.status) ? STATUS_STYLE[order.status] : ""}`}>
-                    {isOrderStatus(order.status) ? STATUS_LABEL[order.status] : order.status}
-                  </span>
-                  <p className="mt-1 text-xs text-gray-400">{formatWhen(order.created_at)}</p>
                 </div>
+                <div className="space-y-1.5">
+                  {preview.map((item) => (
+                    <div key={`${order.id}-${item.id}`} className="flex items-center gap-2">
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded bg-gray-50 text-sm">
+                        {itemEmoji(item.name)}
+                      </span>
+                      <span className="truncate text-xs text-gray-600">
+                        {item.name} <span className="font-semibold text-gray-800">x{item.quantity}</span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="flex gap-2 border-t border-gray-100 pt-2.5">
                 <button
                   type="button"
                   onClick={() => setOpenId(order.id)}
-                  className="rounded-full border border-green-200 px-3 py-1.5 text-xs font-semibold text-green-700 hover:bg-green-50"
+                  className="h-8 min-w-20 rounded-lg border border-green-200 px-3 text-xs font-semibold text-green-700 hover:bg-green-50"
                 >
                   View Details
                 </button>
@@ -531,16 +622,60 @@ function StatusInfo() {
   );
 }
 
+function OrderCardSkeleton({ index }: { index: number }) {
+  const visibility = index >= 5 ? "hidden lg:block" : index >= 4 ? "hidden md:block" : "";
+  return (
+    <article
+      aria-hidden="true"
+      className={`flex min-h-[168px] flex-col gap-2.5 rounded-[10px] border border-gray-200 border-l-[3px] border-l-[#E2E8F0] bg-white p-3 ${visibility}`}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="space-y-2">
+          <span className="skeleton-shimmer block h-3.5 w-[110px] rounded" />
+          <span className="skeleton-shimmer block h-3 w-16 rounded" />
+        </div>
+        <span className="skeleton-shimmer block h-6 w-16 rounded-full" />
+      </div>
+      <div className="grid flex-1 grid-cols-1 gap-2.5 sm:grid-cols-3">
+        <div className="space-y-2">
+          <span className="skeleton-shimmer block h-3.5 w-28 rounded" />
+          <span className="skeleton-shimmer block h-3 w-24 rounded" />
+        </div>
+        <div className="space-y-2">
+          <span className="skeleton-shimmer block h-3 w-20 rounded" />
+          <span className="skeleton-shimmer block h-6 w-24 rounded" />
+        </div>
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-2">
+            <span className="skeleton-shimmer block h-6 w-6 rounded" />
+            <span className="skeleton-shimmer block h-3 w-24 rounded" />
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="skeleton-shimmer block h-6 w-6 rounded" />
+            <span className="skeleton-shimmer block h-3 w-20 rounded" />
+          </div>
+        </div>
+      </div>
+      <div className="flex gap-2 border-t border-gray-100 pt-2.5">
+        <span className="skeleton-shimmer block h-8 w-20 rounded-lg" />
+        <span className="skeleton-shimmer block h-8 w-20 rounded-lg" />
+      </div>
+    </article>
+  );
+}
+
 function StatCard({
   label,
   value,
   tone,
   icon,
+  loading = false,
 }: {
   label: string;
   value: string;
   tone: Tone;
   icon: ReactNode;
+  loading?: boolean;
 }) {
   const tones: Record<Tone, string> = {
     green: "bg-green-50 text-green-700",
@@ -555,7 +690,11 @@ function StatCard({
         <Spark />
       </div>
       <p className="mt-4 text-xs font-medium text-gray-500">{label}</p>
-      <p className="mt-1 text-2xl font-bold">{value}</p>
+      {loading ? (
+        <span className="skeleton-shimmer mt-2 block h-7 w-16 rounded" />
+      ) : (
+        <p className="mt-1 text-2xl font-bold">{value}</p>
+      )}
     </article>
   );
 }

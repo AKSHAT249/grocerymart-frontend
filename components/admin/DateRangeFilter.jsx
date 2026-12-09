@@ -45,18 +45,17 @@ function monthCells(month) {
 
 export default function DateRangeFilter({ onApply }) {
   const rootRef = useRef(null);
-  const initialRange = getDateRange("today");
+  const todayRange = getDateRange("today");
   const todayKey = dayjs().tz(TIMEZONE).format("YYYY-MM-DD");
 
   const [selectedPreset, setSelectedPreset] = useState("today");
-  const [dateRange, setDateRange] = useState(initialRange);
-  const [draftRange, setDraftRange] = useState(initialRange);
+  const [dateRange, setDateRange] = useState(todayRange);
+  const [draftRange, setDraftRange] = useState(todayRange);
   const [panelPreset, setPanelPreset] = useState("today");
   const [showPicker, setShowPicker] = useState(false);
   const [awaitingEnd, setAwaitingEnd] = useState(false);
-  const [viewMonth, setViewMonth] = useState(() => dayjs.tz(initialRange.startDate, TIMEZONE).startOf("month"));
+  const [viewMonth, setViewMonth] = useState(() => dayjs().tz(TIMEZONE).startOf("month"));
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
 
   const openPicker = () => {
     setDraftRange(dateRange);
@@ -140,21 +139,9 @@ export default function DateRangeFilter({ onApply }) {
 
   useEffect(() => {
     let active = true;
-
-    const fetchData = async () => {
-      setLoading(true);
-
-      try {
-        await onApply(dateRange);
-      } catch (fetchError) {
-        console.error("Dashboard fetch failed:", fetchError);
-      } finally {
-        if (active) setLoading(false);
-      }
-    };
-
-    fetchData();
-
+    Promise.resolve(onApply(dateRange)).catch((fetchError) => {
+      if (active) console.error("Dashboard fetch failed:", fetchError);
+    });
     return () => {
       active = false;
     };
@@ -338,7 +325,6 @@ export default function DateRangeFilter({ onApply }) {
         </div>
       )}
 
-      {loading && <span className="mt-2 block text-right text-xs text-gray-400">Updating dashboard...</span>}
     </div>
   );
 }
