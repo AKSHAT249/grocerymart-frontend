@@ -274,6 +274,8 @@ export default function OrdersPage() {
 
   const selected = rows.find((order) => order.id === openId) ?? null;
 
+  console.log("summary", summary);
+
   return (
     <div className="-m-4 min-h-full bg-[#f6f5fb] p-4 text-gray-900 sm:-m-6 sm:p-6">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
