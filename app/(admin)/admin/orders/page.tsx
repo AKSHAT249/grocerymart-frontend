@@ -1,21 +1,27 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Bike, IndianRupee, Info, Search, ShoppingCart, Timer, X } from "lucide-react";
+import { Bike, IndianRupee, Info, Search, ShoppingCart, Timer } from "lucide-react";
 import dayjs from "dayjs";
+import { toast } from "react-toastify";
 import DateRangeFilter from "@/components/admin/DateRangeFilter";
+import OrderAccordion, { type OrderStatus as CardStatus } from "@/components/admin/OrderAccordion";
 import { TIMEZONE } from "@/utils/dateFilters";
 import api from "@/utils/axios";
 
 type OrderStatus = "pending" | "accepted" | "preparing" | "out_for_delivery" | "delivered" | "cancelled";
 type DateRange = { startDate: string; endDate: string };
 type Tone = "green" | "violet" | "sky" | "amber";
-type CartItem = { id: string; name: string; quantity: number; price: number };
+type CartItem = { id: string; name: string; quantity: number; price: number; unit?: string; image?: string };
 type OrderAddress = {
   receiver_name?: string;
   phone_number?: string;
   flat_number?: string;
   tower_name?: string;
+  street?: string;
+  city?: string;
+  state?: string;
+  pincode?: string;
 };
 type AdminOrder = {
   id: string;
@@ -24,6 +30,8 @@ type AdminOrder = {
   total_amount: number | string;
   created_at: string;
   status: string;
+  payment_method?: string;
+  status_times?: Partial<Record<string, string>>;
   address?: OrderAddress;
 };
 
@@ -45,15 +53,6 @@ const STATUS_STYLE: Record<OrderStatus, string> = {
   cancelled: "bg-rose-50 text-rose-600",
 };
 
-const STATUS_BORDER: Record<OrderStatus, string> = {
-  pending: "border-l-orange-400",
-  accepted: "border-l-indigo-400",
-  preparing: "border-l-amber-400",
-  out_for_delivery: "border-l-sky-400",
-  delivered: "border-l-green-600",
-  cancelled: "border-l-rose-400",
-};
-
 const FLOW: [OrderStatus, string, string][] = [
   ["pending", "New / Pending", "Order received, awaiting review"],
   ["accepted", "Accepted", "Order accepted by admin"],
@@ -62,10 +61,6 @@ const FLOW: [OrderStatus, string, string][] = [
   ["delivered", "Delivered", "Order delivered successfully"],
   ["cancelled", "Cancelled", "Order has been cancelled"],
 ];
-
-function isOrderStatus(status: string): status is OrderStatus {
-  return status in STATUS_LABEL;
-}
 
 function asOrderRows(payload: unknown): Record<string, unknown>[] {
   if (Array.isArray(payload)) return payload as Record<string, unknown>[];
@@ -76,6 +71,11 @@ function asOrderRows(payload: unknown): Record<string, unknown>[] {
     if (Array.isArray(record.rows)) return record.rows as Record<string, unknown>[];
   }
   return [];
+}
+
+function textOf(value: unknown) {
+  if (typeof value === "string" || typeof value === "number") return String(value).trim();
+  return "";
 }
 
 function readItems(value: unknown): CartItem[] {
@@ -90,36 +90,47 @@ function readItems(value: unknown): CartItem[] {
   if (!Array.isArray(rows)) return [];
   return rows.map((item, index) => {
     const row = item as Record<string, unknown>;
+    const unit = [textOf(row.net_quantity), textOf(row.unit)].filter(Boolean).join(" ");
+    const image = textOf(row.image ?? row.image_url ?? row.product_image_url);
     return {
       id: String(row.id ?? index),
       name: String(row.name ?? "Item"),
       quantity: Number(row.quantity ?? 1),
       price: Number(row.price ?? 0),
+      unit: unit || undefined,
+      image: image || undefined,
     };
   });
 }
 
+function addressFrom(source: Record<string, unknown>): OrderAddress {
+  return {
+    receiver_name: textOf(source.receiver_name ?? source.recipient_name),
+    phone_number: textOf(source.phone_number ?? source.recipient_phone ?? source.recipient_number),
+    flat_number: textOf(source.flat_number ?? source.recipient_flat_number),
+    tower_name: textOf(source.tower_name ?? source.recipient_tower_name),
+    street: textOf(source.street ?? source.address_line ?? source.line1 ?? source.area),
+    city: textOf(source.city),
+    state: textOf(source.state),
+    pincode: textOf(source.pincode ?? source.postal_code ?? source.zip),
+  };
+}
+
 function readAddress(row: Record<string, unknown>): OrderAddress | undefined {
   const nested = row.address;
-  if (nested && typeof nested === "object") {
-    const address = nested as Record<string, unknown>;
-    return {
-      receiver_name: String(address.receiver_name ?? address.recipient_name ?? ""),
-      phone_number: String(address.phone_number ?? address.recipient_phone ?? address.recipient_number ?? ""),
-      flat_number: String(address.flat_number ?? address.recipient_flat_number ?? ""),
-      tower_name: String(address.tower_name ?? address.recipient_tower_name ?? ""),
-    };
-  }
+  const address = nested && typeof nested === "object" ? addressFrom(nested as Record<string, unknown>) : addressFrom(row);
+  if (Object.values(address).some(Boolean)) return address;
+}
 
-  const fromRow: OrderAddress = {
-    receiver_name: String(row.receiver_name ?? row.recipient_name ?? ""),
-    phone_number: String(row.phone_number ?? row.recipient_phone ?? ""),
-    flat_number: String(row.flat_number ?? row.recipient_flat_number ?? ""),
-    tower_name: String(row.tower_name ?? row.recipient_tower_name ?? ""),
+function readStatusTimes(row: Record<string, unknown>) {
+  const times = {
+    accepted: textOf(row.accepted_at),
+    preparing: textOf(row.preparing_at),
+    out_for_delivery: textOf(row.out_for_delivery_at ?? row.shipped_at),
+    delivered: textOf(row.delivered_at),
+    cancelled: textOf(row.cancelled_at),
   };
-  if (fromRow.receiver_name || fromRow.phone_number || fromRow.flat_number || fromRow.tower_name) {
-    return fromRow;
-  }
+  return Object.values(times).some(Boolean) ? times : undefined;
 }
 
 function normalizeOrder(row: Record<string, unknown>): AdminOrder {
@@ -130,6 +141,8 @@ function normalizeOrder(row: Record<string, unknown>): AdminOrder {
     total_amount: (row.total_amount as number | string | undefined) ?? (row.total as number | string | undefined) ?? 0,
     created_at: String(row.created_at ?? ""),
     status: String(row.status ?? "pending"),
+    payment_method: textOf(row.payment_method ?? row.paymentMethod ?? row.payment_type) || undefined,
+    status_times: readStatusTimes(row),
     address: readAddress(row),
   };
 }
@@ -145,38 +158,16 @@ function loadErrorMessage(error: unknown) {
   return "Could not load orders.";
 }
 
-function kolkataParts(iso: string) {
+function orderDayKey(iso: string) {
+  if (!iso || Number.isNaN(new Date(iso).getTime())) return "";
   const parts = new Intl.DateTimeFormat("en-IN", {
     timeZone: "Asia/Kolkata",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
-    hour: "numeric",
-    minute: "2-digit",
-    hour12: true,
   }).formatToParts(new Date(iso));
   const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? "";
-  return {
-    key: `${get("year")}-${get("month")}-${get("day")}`,
-    time: `${get("hour")}:${get("minute")} ${get("dayPeriod")}`,
-    day: `${get("day")} ${new Date(iso).toLocaleDateString("en-IN", { month: "short", timeZone: "Asia/Kolkata" })}`,
-  };
-}
-
-function todayKey() {
-  return kolkataParts(new Date().toISOString()).key;
-}
-
-function formatWhen(iso: string) {
-  if (!iso || Number.isNaN(new Date(iso).getTime())) return "";
-  const parts = kolkataParts(iso);
-  if (parts.key === todayKey()) return `Today, ${parts.time}`;
-  return `${parts.day}, ${parts.time}`;
-}
-
-function orderDayKey(iso: string) {
-  if (!iso || Number.isNaN(new Date(iso).getTime())) return "";
-  return kolkataParts(iso).key;
+  return `${get("year")}-${get("month")}-${get("day")}`;
 }
 
 function ordersInRange(list: AdminOrder[], range: DateRange) {
@@ -210,21 +201,6 @@ type OrderWindow = { startDate: string; endDate: string; orders: AdminOrder[] };
 
 function rupee(amount: number | string) {
   return `₹${Number(amount).toLocaleString("en-IN")}`;
-}
-
-function itemEmoji(name: string) {
-  const text = name.toLowerCase();
-  if (text.includes("milk")) return "🥛";
-  if (text.includes("egg")) return "🥚";
-  if (text.includes("tomato")) return "🍅";
-  if (text.includes("banana")) return "🍌";
-  if (text.includes("apple")) return "🍎";
-  if (text.includes("bread")) return "🍞";
-  if (text.includes("oil")) return "🫙";
-  if (text.includes("rice") || text.includes("atta") || text.includes("dal")) return "🌾";
-  if (text.includes("cola") || text.includes("coke")) return "🥤";
-  if (text.includes("spinach") || text.includes("broccoli") || text.includes("coriander")) return "🥬";
-  return "🛒";
 }
 
 export default function OrdersPage() {
@@ -318,6 +294,27 @@ export default function OrdersPage() {
     applyDateRange(range);
   };
 
+  const updateStatus = useCallback((id: string, status: CardStatus) => {
+    const apply = (list: AdminOrder[]) =>
+      list.map((order) =>
+        order.id === id
+          ? {
+              ...order,
+              status,
+              status_times: { ...order.status_times, [status]: new Date().toISOString() },
+            }
+          : order
+      );
+    setOrders((current) => apply(current));
+    if (monthCache.current) {
+      monthCache.current = { ...monthCache.current, orders: apply(monthCache.current.orders) };
+    }
+    rangeCache.current.forEach((list, key) => {
+      rangeCache.current.set(key, apply(list));
+    });
+    toast.success(`Order marked ${STATUS_LABEL[status]}.`);
+  }, []);
+
   const rows = useMemo(() => {
     const term = query.trim().toLowerCase();
     return orders
@@ -347,8 +344,6 @@ export default function OrdersPage() {
       collected,
     };
   }, [orders]);
-
-  const selected = rows.find((order) => order.id === openId) ?? null;
 
   return (
     <div className="-m-4 min-h-full bg-[#f6f5fb] p-4 text-gray-900 sm:-m-6 sm:p-6">
@@ -399,7 +394,7 @@ export default function OrdersPage() {
         </select>
       </div>
 
-      <div className="mt-4 space-y-2.5" aria-busy={showSkeleton}>
+      <div className="mt-4 space-y-3" aria-busy={showSkeleton}>
         {showSkeleton && (
           <>
             <p className="sr-only">Loading orders</p>
@@ -430,111 +425,34 @@ export default function OrdersPage() {
             No orders match these filters.
           </p>
         )}
-        {!showSkeleton && !pending && !loadError && rows.map((order) => {
-          const preview = order.cart_items.slice(0, 2);
-          const units = order.cart_items.reduce((sum, item) => sum + item.quantity, 0);
-          const address = order.address;
-          const border = isOrderStatus(order.status) ? STATUS_BORDER[order.status] : "border-l-gray-300";
-          return (
-            <article
-              key={order.id}
-              className={`flex min-h-[168px] flex-col gap-2.5 rounded-[10px] border border-gray-200 border-l-[3px] bg-white p-3 ${border}`}
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-semibold">#{order.id}</p>
-                  <p className="text-xs text-gray-400">{formatWhen(order.created_at)}</p>
-                </div>
-                <span className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold ${isOrderStatus(order.status) ? STATUS_STYLE[order.status] : "bg-gray-100 text-gray-600"}`}>
-                  {isOrderStatus(order.status) ? STATUS_LABEL[order.status] : order.status}
-                </span>
-              </div>
-              <div className="grid flex-1 grid-cols-1 gap-2.5 sm:grid-cols-3">
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium">{address?.receiver_name || "Unknown receiver"}</p>
-                  <p className="truncate text-xs text-gray-500">+91 {address?.phone_number || "—"}</p>
-                  <p className="truncate text-xs text-gray-500">
-                    Tower {address?.tower_name || "—"}, Flat {address?.flat_number || "—"}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs text-gray-500">{units} units · {order.cart_items.length} items</p>
-                  <p className="text-lg font-bold">{rupee(order.total_amount)}</p>
-                </div>
-                <div className="space-y-1.5">
-                  {preview.map((item) => (
-                    <div key={`${order.id}-${item.id}`} className="flex items-center gap-2">
-                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded bg-gray-50 text-sm">
-                        {itemEmoji(item.name)}
-                      </span>
-                      <span className="truncate text-xs text-gray-600">
-                        {item.name} <span className="font-semibold text-gray-800">x{item.quantity}</span>
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-              <div className="flex gap-2 border-t border-gray-100 pt-2.5">
-                <button
-                  type="button"
-                  onClick={() => setOpenId(order.id)}
-                  className="h-8 min-w-20 rounded-lg border border-green-200 px-3 text-xs font-semibold text-green-700 hover:bg-green-50"
-                >
-                  View Details
-                </button>
-              </div>
-            </article>
-          );
-        })}
+        {!showSkeleton && !pending && !loadError && rows.map((order) => (
+          <OrderAccordion
+            key={order.id}
+            expanded={openId === order.id}
+            onToggle={() => setOpenId((current) => (current === order.id ? "" : order.id))}
+            onStatusChange={(status) => updateStatus(order.id, status)}
+            order={{
+              id: order.id,
+              status: order.status,
+              createdAt: order.created_at,
+              total: Number(order.total_amount),
+              paymentMethod: order.payment_method,
+              statusTimes: order.status_times,
+              items: order.cart_items,
+              address: {
+                name: order.address?.receiver_name,
+                phone: order.address?.phone_number,
+                flat: order.address?.flat_number,
+                tower: order.address?.tower_name,
+                street: order.address?.street,
+                city: order.address?.city,
+                state: order.address?.state,
+                pincode: order.address?.pincode,
+              },
+            }}
+          />
+        ))}
       </div>
-
-      {selected && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-black/30" onClick={() => setOpenId("")}>
-          <aside
-            className="flex h-full w-full max-w-md flex-col bg-white"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="flex items-start justify-between border-b border-gray-100 px-5 py-4">
-              <div>
-                <p className="text-xs font-semibold text-gray-400">#{selected.id}</p>
-                <h3 className="mt-1 text-xl font-bold">{isOrderStatus(selected.status) ? STATUS_LABEL[selected.status] : selected.status}</h3>
-                <p className="text-sm text-gray-500">{formatWhen(selected.created_at)}</p>
-              </div>
-              <button type="button" aria-label="Close details" onClick={() => setOpenId("")} className="rounded-full p-2 text-gray-500 hover:bg-gray-100">
-                <X size={18} />
-              </button>
-            </div>
-            <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5 text-sm">
-              <section>
-                <h4 className="font-semibold">Receiver</h4>
-                <p className="mt-2">{selected.address?.receiver_name}</p>
-                <p className="text-gray-500">+91 {selected.address?.phone_number}</p>
-                <p className="mt-1 text-gray-500">
-                  Flat {selected.address?.flat_number}, Tower {selected.address?.tower_name}
-                </p>
-              </section>
-              <section>
-                <h4 className="font-semibold">Items</h4>
-                <ul className="mt-3 space-y-3">
-                  {selected.cart_items.map((item) => (
-                    <li key={item.id} className="flex items-center justify-between gap-3">
-                      <span>
-                        {itemEmoji(item.name)} {item.name}
-                        <span className="text-gray-400"> × {item.quantity}</span>
-                      </span>
-                      <span className="font-semibold">{rupee(item.price * item.quantity)}</span>
-                    </li>
-                  ))}
-                </ul>
-                <div className="mt-4 flex justify-between border-t border-dashed border-gray-200 pt-3 font-bold">
-                  <span>Total</span>
-                  <span className="text-green-700">{rupee(selected.total_amount)}</span>
-                </div>
-              </section>
-            </div>
-          </aside>
-        </div>
-      )}
     </div>
   );
 }
@@ -625,41 +543,21 @@ function StatusInfo() {
 function OrderCardSkeleton({ index }: { index: number }) {
   const visibility = index >= 5 ? "hidden lg:block" : index >= 4 ? "hidden md:block" : "";
   return (
-    <article
-      aria-hidden="true"
-      className={`flex min-h-[168px] flex-col gap-2.5 rounded-[10px] border border-gray-200 border-l-[3px] border-l-[#E2E8F0] bg-white p-3 ${visibility}`}
-    >
-      <div className="flex items-start justify-between gap-3">
-        <div className="space-y-2">
-          <span className="skeleton-shimmer block h-3.5 w-[110px] rounded" />
-          <span className="skeleton-shimmer block h-3 w-16 rounded" />
-        </div>
-        <span className="skeleton-shimmer block h-6 w-16 rounded-full" />
-      </div>
-      <div className="grid flex-1 grid-cols-1 gap-2.5 sm:grid-cols-3">
-        <div className="space-y-2">
+    <article aria-hidden="true" className={`rounded-2xl border border-gray-200 bg-white p-3 sm:p-4 ${visibility}`}>
+      <div className="flex items-start gap-3">
+        <span className="skeleton-shimmer block h-10 w-10 shrink-0 rounded-xl" />
+        <div className="min-w-0 flex-1 space-y-2">
           <span className="skeleton-shimmer block h-3.5 w-28 rounded" />
-          <span className="skeleton-shimmer block h-3 w-24 rounded" />
+          <span className="skeleton-shimmer block h-3 w-36 rounded" />
+          <span className="skeleton-shimmer block h-3 w-full max-w-xs rounded sm:hidden" />
         </div>
-        <div className="space-y-2">
-          <span className="skeleton-shimmer block h-3 w-20 rounded" />
-          <span className="skeleton-shimmer block h-6 w-24 rounded" />
-        </div>
-        <div className="space-y-1.5">
-          <div className="flex items-center gap-2">
-            <span className="skeleton-shimmer block h-6 w-6 rounded" />
-            <span className="skeleton-shimmer block h-3 w-24 rounded" />
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="skeleton-shimmer block h-6 w-6 rounded" />
-            <span className="skeleton-shimmer block h-3 w-20 rounded" />
-          </div>
-        </div>
+        <span className="skeleton-shimmer hidden h-9 w-28 rounded-full lg:block" />
       </div>
-      <div className="flex gap-2 border-t border-gray-100 pt-2.5">
-        <span className="skeleton-shimmer block h-8 w-20 rounded-lg" />
-        <span className="skeleton-shimmer block h-8 w-20 rounded-lg" />
+      <div className="mt-3 flex items-end justify-between lg:hidden">
+        <span className="skeleton-shimmer block h-5 w-16 rounded" />
+        <span className="skeleton-shimmer block h-8 w-20 rounded" />
       </div>
+      <span className="skeleton-shimmer mt-3 block h-11 w-full rounded-full lg:hidden" />
     </article>
   );
 }
