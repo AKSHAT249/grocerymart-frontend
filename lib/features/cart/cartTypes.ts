@@ -1,9 +1,12 @@
 export interface CartItem {
     id: string;
     name: string;
-    price: number;
+    mrp_price: number;
+    selling_price: number;
     image?: string;
     quantity: number;
+    net_quantity?: number | string | null;
+    unit?: string | null;
   }
   
   export interface CartState {

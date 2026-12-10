@@ -9,11 +9,19 @@ import { Show, SignInButton, UserButton } from "@clerk/nextjs";
 import { RootState } from "@/lib/store";
 import { decreaseQuantity, increaseQuantity } from "@/lib/features/cart/cartSlice";
 
-const formatPrice = (price: number) =>
-  `₹${price.toLocaleString("en-IN", {
+const formatPrice = (price: number) => {
+  const amount = Number(price);
+  const safe = Number.isFinite(amount) ? amount : 0;
+  return `₹${safe.toLocaleString("en-IN", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
+};
+
+const chargedPrice = (item: { selling_price?: number; price?: number }) => {
+  const amount = Number(item.selling_price ?? item.price);
+  return Number.isFinite(amount) ? amount : 0;
+};
 
 type HeaderProps = {
   search?: string;
@@ -28,7 +36,7 @@ const Header = ({ search, onSearch }: HeaderProps) => {
   const userEditedSearch = useRef(false);
   const cart = useSelector((state: RootState) => state.cart.items);
   const cartCount = cart.reduce((total, item) => total + item.quantity, 0);
-  const subtotal = cart.reduce((total, item) => total + item.price * item.quantity, 0);
+  const subtotal = cart.reduce((total, item) => total + chargedPrice(item) * item.quantity, 0);
 
   useEffect(() => {
     if (search !== undefined) setLocalSearch(search);
@@ -175,7 +183,12 @@ const Header = ({ search, onSearch }: HeaderProps) => {
                   )}
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-semibold">{item.name}</p>
-                    <p className="mt-1 text-sm text-gray-500">{formatPrice(item.price)}</p>
+                    <p className="mt-1 text-sm text-gray-500">
+                      {Number(item.mrp_price) > chargedPrice(item) && (
+                        <span className="mr-1.5 line-through">{formatPrice(Number(item.mrp_price))}</span>
+                      )}
+                      {formatPrice(chargedPrice(item))}
+                    </p>
                     <div className="mt-2 inline-flex items-center gap-2 rounded-lg bg-green-700 px-2 py-1 text-white">
                       <button
                         type="button"
@@ -197,7 +210,7 @@ const Header = ({ search, onSearch }: HeaderProps) => {
                     </div>
                   </div>
                   <p className="text-sm font-semibold">
-                    {formatPrice(item.price * item.quantity)}
+                    {formatPrice(chargedPrice(item) * item.quantity)}
                   </p>
                 </li>
               ))}

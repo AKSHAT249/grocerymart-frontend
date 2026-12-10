@@ -25,6 +25,7 @@ export type OrderAccordionItem = {
   name: string;
   quantity: number;
   price: number;
+  mrp?: number;
   unit?: string;
   image?: string;
 };
@@ -398,7 +399,12 @@ export default function OrderAccordion({ order, expanded, onToggle, onStatusChan
                       <div className="min-w-0 flex-1">
                         <div className="flex items-start justify-between gap-3">
                           <p className="truncate text-sm font-medium text-gray-900">{item.name}</p>
-                          <p className="shrink-0 text-sm font-semibold text-gray-900">{rupee(item.price * item.quantity)}</p>
+                          <p className="shrink-0 text-right text-sm font-semibold text-gray-900">
+                            {item.mrp != null && item.mrp > item.price && (
+                              <span className="mr-1.5 text-xs font-normal text-gray-400 line-through">{rupee(item.mrp * item.quantity)}</span>
+                            )}
+                            {rupee(item.price * item.quantity)}
+                          </p>
                         </div>
                         <div className="mt-0.5 flex items-center justify-between gap-3 text-xs text-gray-400">
                           <span className="truncate">{item.unit || " "}</span>

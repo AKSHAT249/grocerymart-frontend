@@ -223,8 +223,17 @@ export default function CategoryDetails() {
             ) : (
               <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
                 {products.map((product) => {
-                  const image = product.product_image_url || product.image_url;
-                  const price = product.selling_price || product.price;
+                  const item ={ 
+                    id: product.id,
+                    name: product.name,
+                    mrp_price: Number(product.mrp_price),
+                    selling_price: Number(product.selling_price),
+                    image: product.product_image_url || product.name,
+                    net_quantity: Number(product.net_quantity),
+                    unit: product.unit || undefined,
+                    quantity: 1,
+                  }
+                  
                   const quantity =
                     cart.find((item) => item.id === product.id)?.quantity ?? 0;
                   return (
@@ -234,13 +243,7 @@ export default function CategoryDetails() {
                       quantity={quantity}
                       onAdd={() =>
                         dispatch(
-                          addToCart({
-                            id: product.id,
-                            name: product.name,
-                            price: Number(price),
-                            image: image || undefined,
-                            quantity: 1,
-                          })
+                            addToCart(item)
                         )
                       }
                       onRemove={() => dispatch(decreaseQuantity(product.id))}

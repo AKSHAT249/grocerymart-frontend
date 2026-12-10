@@ -13,8 +13,12 @@ type CartItem = {
   id: string;
   name: string;
   price: number;
+  selling_price?: number;
+  mrp_price?: number;
   quantity: number;
   image?: string;
+  net_quantity?: string | number | null;
+  unit?: string | null;
 };
 
 type CheckoutProps = {
@@ -37,7 +41,7 @@ export default function Checkout({
   const subtotal = useMemo(
     () =>
       cartItems.reduce(
-        (total, item) => total + Number(item.price) * item.quantity,
+        (total, item) => total + Number(item.selling_price ?? item.price) * item.quantity,
         0
       ),
     [cartItems]
@@ -131,8 +135,18 @@ export default function Checkout({
                     <h3 className="font-semibold text-gray-800">
                       {item.name}
                     </h3>
+                    {[item.net_quantity, item.unit].filter(Boolean).join(" ") && (
+                      <p className="mt-0.5 text-xs text-gray-400">
+                        {[item.net_quantity, item.unit].filter(Boolean).join(" ")}
+                      </p>
+                    )}
                     <p className="text-sm text-gray-500 mt-1">
-                      {formatPrice(Number(item.price))} per item
+                      {Number(item.mrp_price) > Number(item.selling_price ?? item.price) && (
+                        <span className="mr-1.5 line-through">
+                          {formatPrice(Number(item.mrp_price))}
+                        </span>
+                      )}
+                      {formatPrice(Number(item.selling_price ?? item.price))} per item
                     </p>
                     <div className="mt-3 inline-flex items-center gap-2 rounded-lg bg-green-700 px-2 py-1.5 text-white">
                       <button
@@ -157,7 +171,7 @@ export default function Checkout({
 
                   <p className="font-semibold text-gray-900 whitespace-nowrap">
                     {formatPrice(
-                      Number(item.price) * item.quantity
+                      Number(item.selling_price ?? item.price) * item.quantity
                     )}
                   </p>
                 </div>

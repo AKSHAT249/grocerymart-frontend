@@ -20,11 +20,19 @@ const shippingCharges = 0;
 const handlingCharges = 0;
 const apiBase = process.env.NEXT_PUBLIC_API_URL;
 
-const formatPrice = (price: number) =>
-  `₹${price.toLocaleString("en-IN", {
+const formatPrice = (price: number) => {
+  const amount = Number(price);
+  const safe = Number.isFinite(amount) ? amount : 0;
+  return `₹${safe.toLocaleString("en-IN", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
+};
+
+const chargedPrice = (item: { selling_price?: number; price?: number }) => {
+  const amount = Number(item.selling_price ?? item.price);
+  return Number.isFinite(amount) ? amount : 0;
+};
 
 function OrderPlacedPop() {
   return (
@@ -88,7 +96,7 @@ export default function CheckoutPage() {
   const [showSuccess, setShowSuccess] = useState(false);
   const cart = useSelector((state: RootState) => state.cart.items);
   const itemCount = cart.reduce((total, item) => total + item.quantity, 0);
-  const subtotal = cart.reduce((total, item) => total + item.price * item.quantity, 0);
+  const subtotal = cart.reduce((total, item) => total + chargedPrice(item) * item.quantity, 0);
   const grandTotal = subtotal + shippingCharges + handlingCharges;
 
   const placeOrder = async () => {
@@ -109,13 +117,21 @@ export default function CheckoutPage() {
       const response = await axios.post(
         `${apiBase}/api/orders/place-order`,
         {
-          cartItems: cart.map((item) => ({
-            id: item.id,
-            name: item.name,
-            price: Number(item.price),
-            quantity: item.quantity,
-            image: item.image,
-          })),
+          cartItems: cart.map((item) => {
+            const selling = chargedPrice(item);
+            const mrp = Number(item.mrp_price) || selling;
+            return {
+              id: item.id,
+              name: item.name,
+              price: selling,
+              selling_price: selling,
+              mrp_price: mrp,
+              quantity: item.quantity,
+              net_quantity: item.net_quantity,
+              unit: item.unit,
+              image: item.image,
+            };
+          }),
           address_id: delivery.addressId,
         },
         { headers: { Authorization: `Bearer ${token}` } }
@@ -233,7 +249,10 @@ export default function CheckoutPage() {
                   <div className="min-w-0 flex-1">
                     <h3 className="font-semibold">{item.name}</h3>
                     <p className="mt-1 text-sm text-gray-500">
-                      {formatPrice(item.price)} per item
+                      {Number(item.mrp_price) > chargedPrice(item) && (
+                        <span className="mr-1.5 line-through">{formatPrice(Number(item.mrp_price))}</span>
+                      )}
+                      {formatPrice(chargedPrice(item))} per item
                     </p>
                     <div className="mt-3 inline-flex items-center gap-2 rounded-lg bg-green-700 px-2 py-1.5 text-white">
                       <button
@@ -256,7 +275,7 @@ export default function CheckoutPage() {
                     </div>
                   </div>
                   <p className="whitespace-nowrap font-semibold">
-                    {formatPrice(item.price * item.quantity)}
+                    {formatPrice(chargedPrice(item) * item.quantity)}
                   </p>
                 </div>
               ))}

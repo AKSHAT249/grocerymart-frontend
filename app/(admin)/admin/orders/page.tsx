@@ -9,10 +9,19 @@ import OrderAccordion, { type OrderStatus as CardStatus } from "@/components/adm
 import { TIMEZONE } from "@/utils/dateFilters";
 import api from "@/utils/axios";
 
-type OrderStatus = "pending" | "accepted" | "preparing" | "out_for_delivery" | "delivered" | "cancelled";
+type OrderStatus = "pending" | "preparing" | "out_for_delivery" | "delivered" | "cancelled";
 type DateRange = { startDate: string; endDate: string };
 type Tone = "green" | "violet" | "sky" | "amber";
-type CartItem = { id: string; name: string; quantity: number; price: number; unit?: string; image?: string };
+type CartItem = { 
+  id: string; 
+  name: string; 
+  quantity: number; 
+  mrp_price: number | string; 
+  selling_price: number | string; 
+  image?: string | null; 
+  unit?: string | null; 
+  net_quantity?: number | string | null;
+};
 type OrderAddress = {
   receiver_name?: string;
   phone_number?: string;
@@ -37,7 +46,6 @@ type AdminOrder = {
 
 const STATUS_LABEL: Record<OrderStatus, string> = {
   pending: "Pending",
-  accepted: "Accepted",
   preparing: "Preparing",
   out_for_delivery: "Out for Delivery",
   delivered: "Delivered",
@@ -46,7 +54,6 @@ const STATUS_LABEL: Record<OrderStatus, string> = {
 
 const STATUS_STYLE: Record<OrderStatus, string> = {
   pending: "bg-orange-50 text-orange-600",
-  accepted: "bg-indigo-50 text-indigo-600",
   preparing: "bg-amber-50 text-amber-600",
   out_for_delivery: "bg-sky-50 text-sky-600",
   delivered: "bg-green-50 text-green-600",
@@ -55,7 +62,6 @@ const STATUS_STYLE: Record<OrderStatus, string> = {
 
 const FLOW: [OrderStatus, string, string][] = [
   ["pending", "New / Pending", "Order received, awaiting review"],
-  ["accepted", "Accepted", "Order accepted by admin"],
   ["preparing", "Preparing", "Items are being packed"],
   ["out_for_delivery", "Out for Delivery", "Order is on the way"],
   ["delivered", "Delivered", "Order delivered successfully"],
@@ -78,6 +84,16 @@ function textOf(value: unknown) {
   return "";
 }
 
+function moneyOf(value: unknown) {
+  const amount = Number(value);
+  return Number.isFinite(amount) ? amount : 0;
+}
+
+function imageOf(value: string) {
+  if (value.startsWith("http") || value.startsWith("/") || value.startsWith("data:") || value.startsWith("blob:")) return value;
+  return "";
+}
+
 function readItems(value: unknown): CartItem[] {
   let rows: unknown = value;
   if (typeof value === "string") {
@@ -90,15 +106,19 @@ function readItems(value: unknown): CartItem[] {
   if (!Array.isArray(rows)) return [];
   return rows.map((item, index) => {
     const row = item as Record<string, unknown>;
-    const unit = [textOf(row.net_quantity), textOf(row.unit)].filter(Boolean).join(" ");
-    const image = textOf(row.image ?? row.image_url ?? row.product_image_url);
+    const selling = moneyOf(row.selling_price ?? row.sellingPrice ?? row.price);
+    const mrp = moneyOf(row.mrp_price ?? row.mrpPrice);
+    const quantity = Number(row.quantity);
+    const image = imageOf(textOf(row.image ?? row.image_url ?? row.product_image_url));
     return {
       id: String(row.id ?? index),
       name: String(row.name ?? "Item"),
-      quantity: Number(row.quantity ?? 1),
-      price: Number(row.price ?? 0),
-      unit: unit || undefined,
-      image: image || undefined,
+      quantity: Number.isFinite(quantity) && quantity > 0 ? quantity : 1,
+      selling_price: selling,
+      mrp_price: mrp > 0 ? mrp : selling,
+      image: image || null,
+      unit: textOf(row.unit) || null,
+      net_quantity: textOf(row.net_quantity) || null,
     };
   });
 }
@@ -312,7 +332,8 @@ export default function OrdersPage() {
     rangeCache.current.forEach((list, key) => {
       rangeCache.current.set(key, apply(list));
     });
-    toast.success(`Order marked ${STATUS_LABEL[status]}.`);
+    const label = status in STATUS_LABEL ? STATUS_LABEL[status as OrderStatus] : status;
+    toast.success(`Order marked ${label}.`);
   }, []);
 
   const rows = useMemo(() => {
@@ -438,7 +459,20 @@ export default function OrdersPage() {
               total: Number(order.total_amount),
               paymentMethod: order.payment_method,
               statusTimes: order.status_times,
-              items: order.cart_items,
+              items: order.cart_items.map((item) => {
+                const selling = Number(item.selling_price) || 0;
+                const mrp = Number(item.mrp_price) || 0;
+                const pack = [item.net_quantity, item.unit].filter(Boolean).join(" ");
+                return {
+                  id: item.id,
+                  name: item.name,
+                  quantity: item.quantity,
+                  price: selling,
+                  mrp: mrp > selling ? mrp : undefined,
+                  unit: pack || undefined,
+                  image: item.image || undefined,
+                };
+              }),
               address: {
                 name: order.address?.receiver_name,
                 phone: order.address?.phone_number,

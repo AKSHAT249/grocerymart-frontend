@@ -101,7 +101,6 @@ export default function Home() {
   const [allCategories, setAllCategories] = useState<Category[]>([]);
   const [categoriesLoading, setCategoriesLoading] = useState(true);
   const [filteredProducts, setFilteredProducts] = useState<Product[]>([]);
-  console.log(filteredProducts);
   const [cartCount, setCartCount] = useState(0);
   const [total, setTotal] = useState<number>(0);
 
@@ -197,18 +196,27 @@ export default function Home() {
       Object.entries(cart).flatMap(([id, quantity]) => {
         const product = allProducts.find((item) => item.id === id);
         if (!product) return [];
+        const selling = Number(product.selling_price);
+        const mrp = Number(product.mrp_price);
+        const sellingPrice = Number.isFinite(selling) ? selling : 0;
         return [
           {
             id: product.id,
             name: product.name,
-            price: Number(product.selling_price),
+            price: sellingPrice,
+            selling_price: sellingPrice,
+            mrp_price: Number.isFinite(mrp) ? mrp : sellingPrice,
             quantity,
             image: product.product_image_url || "",
+            net_quantity: product.net_quantity,
+            unit: product.unit,
           },
         ];
       }),
     [cart, allProducts]
   );
+
+  console.log("cartItemssssssssssssssss", cartItems)
 
   async function placeOrder(addressId: string) {
     setOrderError("");

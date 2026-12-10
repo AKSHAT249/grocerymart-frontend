@@ -13,12 +13,26 @@ const cartSlice = createSlice({
     reducers: {
 
         addToCart: (state, action: PayloadAction<CartItem>) => {
-            const { id, name, price, image, quantity } = action.payload;
+            const { id, name, mrp_price, selling_price, image, quantity, net_quantity, unit } = action.payload;
             const existingItem = state.items.find((item) => item.id === id);
             if (existingItem) {
                 existingItem.quantity += quantity;
+                existingItem.mrp_price = mrp_price;
+                existingItem.selling_price = selling_price;
+                existingItem.image = image;
+                existingItem.net_quantity = net_quantity;
+                existingItem.unit = unit;
             } else {
-                state.items.push(action.payload);
+                state.items.push({
+                    id,
+                    name,
+                    mrp_price,
+                    selling_price,
+                    image,
+                    quantity,
+                    net_quantity,
+                    unit,
+                });
             }
         },
         increaseQuantity: (state, action: PayloadAction<string>) => {
@@ -42,7 +56,7 @@ const cartSlice = createSlice({
             state.items = [];
         },
         calculateTotal: (state) => {
-            state.items.reduce((total, item) => total + item.price * item.quantity, 0);
+            state.items.reduce((total, item) => total + item.selling_price * item.quantity, 0);
         },
         
     }
