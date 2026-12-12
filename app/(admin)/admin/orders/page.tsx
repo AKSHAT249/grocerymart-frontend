@@ -34,6 +34,7 @@ type OrderAddress = {
 };
 type AdminOrder = {
   id: string;
+  order_number?: string;
   address_id: string;
   cart_items: CartItem[];
   total_amount: number | string;
@@ -106,14 +107,15 @@ function readItems(value: unknown): CartItem[] {
   if (!Array.isArray(rows)) return [];
   return rows.map((item, index) => {
     const row = item as Record<string, unknown>;
-    const selling = moneyOf(row.selling_price ?? row.sellingPrice ?? row.price);
+    const rawPrice = row.selling_price ?? row.sellingPrice ?? row.price;
+    const selling = rawPrice == null || rawPrice === "" ? Number.NaN : moneyOf(rawPrice);
     const mrp = moneyOf(row.mrp_price ?? row.mrpPrice);
     const quantity = Number(row.quantity);
     const image = imageOf(textOf(row.image ?? row.image_url ?? row.product_image_url));
     return {
       id: String(row.id ?? index),
-      name: String(row.name ?? "Item"),
-      quantity: Number.isFinite(quantity) && quantity > 0 ? quantity : 1,
+      name: textOf(row.name),
+      quantity: Number.isFinite(quantity) && quantity > 0 ? quantity : Number.NaN,
       selling_price: selling,
       mrp_price: mrp > 0 ? mrp : selling,
       image: image || null,
@@ -156,6 +158,7 @@ function readStatusTimes(row: Record<string, unknown>) {
 function normalizeOrder(row: Record<string, unknown>): AdminOrder {
   return {
     id: String(row.id ?? ""),
+    order_number: textOf(row.order_number ?? row.orderNumber) || undefined,
     address_id: String(row.address_id ?? ""),
     cart_items: readItems(row.cart_items ?? row.cartItems),
     total_amount: (row.total_amount as number | string | undefined) ?? (row.total as number | string | undefined) ?? 0,
@@ -225,6 +228,7 @@ function rupee(amount: number | string) {
 
 export default function OrdersPage() {
   const [orders, setOrders] = useState<AdminOrder[]>([]);
+  console.log("orders", orders);
   const [pending, setPending] = useState(true);
   const [showSkeleton, setShowSkeleton] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -454,13 +458,14 @@ export default function OrdersPage() {
             onStatusChange={(status) => updateStatus(order.id, status)}
             order={{
               id: order.id,
+              orderNumber: order.order_number,
               status: order.status,
               createdAt: order.created_at,
               total: Number(order.total_amount),
               paymentMethod: order.payment_method,
               statusTimes: order.status_times,
               items: order.cart_items.map((item) => {
-                const selling = Number(item.selling_price) || 0;
+                const selling = Number(item.selling_price);
                 const mrp = Number(item.mrp_price) || 0;
                 const pack = [item.net_quantity, item.unit].filter(Boolean).join(" ");
                 return {

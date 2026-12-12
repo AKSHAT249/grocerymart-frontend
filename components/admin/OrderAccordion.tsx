@@ -43,6 +43,7 @@ export type OrderAccordionAddress = {
 
 export type OrderAccordionData = {
   id: string;
+  orderNumber?: string;
   status: string;
   createdAt: string;
   total: number;
@@ -59,7 +60,7 @@ type OrderAccordionProps = {
   onStatusChange?: (status: OrderStatus) => void;
 };
 
-const DELIVERY_AREA = "14th Avenue, Gaur City 2";
+const NA = "NA";
 
 const STATUS_ORDER: OrderStatus[] = [
   "pending",
@@ -118,25 +119,16 @@ function filled(value?: string) {
   return text ? text : "";
 }
 
+function orNA(value?: string | number | null) {
+  if (typeof value === "number") return Number.isFinite(value) ? String(value) : NA;
+  const text = value?.trim();
+  return text ? text : NA;
+}
+
 function rupee(amount: number) {
   const value = Number(amount);
   if (!Number.isFinite(value)) return "₹0";
   return `₹${Math.round(value).toLocaleString("en-IN")}`;
-}
-
-function itemEmoji(name: string) {
-  const text = name.toLowerCase();
-  if (text.includes("milk")) return "🥛";
-  if (text.includes("egg")) return "🥚";
-  if (text.includes("tomato")) return "🍅";
-  if (text.includes("banana")) return "🍌";
-  if (text.includes("apple")) return "🍎";
-  if (text.includes("bread")) return "🍞";
-  if (text.includes("oil")) return "🫙";
-  if (text.includes("rice") || text.includes("atta") || text.includes("dal")) return "🌾";
-  if (text.includes("cola") || text.includes("coke")) return "🥤";
-  if (text.includes("spinach") || text.includes("broccoli") || text.includes("coriander")) return "🥬";
-  return "🛒";
 }
 
 function clock(iso?: string) {
@@ -170,12 +162,6 @@ function timeAgo(iso?: string) {
   return clock(iso).date;
 }
 
-function shortId(id: string) {
-  const compact = id.replace(/-/g, "");
-  if (compact.length <= 10) return id;
-  return compact.slice(0, 8).toUpperCase();
-}
-
 function phoneLabel(phone?: string) {
   const digits = filled(phone).replace(/\D/g, "");
   if (!digits) return "";
@@ -185,24 +171,25 @@ function phoneLabel(phone?: string) {
 
 function paymentLabel(value?: string) {
   const text = filled(value);
-  if (!text) return "Cash on Delivery";
+  if (!text) return NA;
   const key = text.toLowerCase().replace(/[\s-]+/g, "_");
   if (key === "cod" || key === "cash" || key === "cash_on_delivery") return "Cash on Delivery";
   return text.replaceAll("_", " ");
 }
 
 function addressParts(address?: OrderAccordionAddress) {
-  const name = filled(address?.name) || "Customer";
-  const place = [filled(address?.tower) && `Tower ${filled(address?.tower)}`, filled(address?.flat) && `Flat ${filled(address?.flat)}`]
-    .filter(Boolean)
-    .join(", ");
-  const area = filled(address?.street) || DELIVERY_AREA;
-  const city = [filled(address?.city), filled(address?.state)].filter(Boolean).join(", ");
-  const cityLine = [city, filled(address?.pincode)].filter(Boolean).join(" - ");
-  const phone = phoneLabel(address?.phone);
-  const lines = [name, area, place, cityLine].filter(Boolean);
-  const preview = [area, place].filter(Boolean).join(", ");
-  const mapQuery = [...lines, phone].filter(Boolean).join(", ");
+  const name = orNA(address?.name);
+  const flat = orNA(address?.flat);
+  const tower = orNA(address?.tower);
+  const street = orNA(address?.street);
+  const city = orNA(address?.city);
+  const state = orNA(address?.state);
+  const pincode = orNA(address?.pincode);
+  const phone = phoneLabel(address?.phone) || NA;
+  const cityLine = [city, state].filter((part) => part !== NA).join(", ") || NA;
+  const lines = [name, `Flat ${flat}`, `Tower ${tower}`, street, cityLine, pincode];
+  const preview = [flat !== NA ? `Flat ${flat}` : "", tower !== NA ? `Tower ${tower}` : ""].filter(Boolean).join(", ") || NA;
+  const mapQuery = lines.filter((line) => line !== NA).concat(phone === NA ? [] : [phone]).join(", ");
   return { name, lines, preview, phone, mapQuery };
 }
 
@@ -210,15 +197,15 @@ function ItemThumb({ name, image }: { name: string; image?: string }) {
   const [failed, setFailed] = useState(false);
   if (!image || failed) {
     return (
-      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white text-lg ring-1 ring-gray-100">
-        {itemEmoji(name)}
+      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white text-[10px] font-semibold text-gray-400 ring-1 ring-gray-100">
+        {NA}
       </span>
     );
   }
   return (
     <img
       src={image}
-      alt=""
+      alt={name || NA}
       onError={() => setFailed(true)}
       className="h-11 w-11 shrink-0 rounded-xl bg-white object-cover ring-1 ring-gray-100"
     />
@@ -237,9 +224,8 @@ export default function OrderAccordion({ order, expanded, onToggle, onStatusChan
   const when = clock(order.createdAt);
   const ago = timeAgo(order.createdAt);
   const itemCount = order.items.length;
-  const total = Number.isFinite(order.total) && order.total > 0
-    ? order.total
-    : order.items.reduce((sum, item) => sum + item.price * item.quantity, 0);
+  const total = Number.isFinite(order.total) ? order.total : Number.NaN;
+  const orderLabel = orNA(order.orderNumber);
   const cancelled = status === "cancelled";
   const closed = cancelled || status === "delivered";
 
@@ -271,7 +257,7 @@ export default function OrderAccordion({ order, expanded, onToggle, onStatusChan
 
   async function copyId() {
     try {
-      await navigator.clipboard.writeText(order.id);
+      await navigator.clipboard.writeText(order.orderNumber || order.id);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1400);
     } catch {
@@ -312,11 +298,11 @@ export default function OrderAccordion({ order, expanded, onToggle, onStatusChan
             </span>
             <span className="min-w-0 flex-1">
               <span className="flex items-center gap-2">
-                <span className="truncate text-sm font-semibold text-gray-900" title={order.id}>
-                  #{shortId(order.id)}
+                <span className="truncate text-sm font-semibold text-gray-900" title={order.orderNumber || order.id}>
+                  #{orderLabel}
                 </span>
                 <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${STATUS_STYLE[status]}`}>
-                  {known ? BADGE_LABEL[status] : order.status}
+                  {known ? BADGE_LABEL[status] : orNA(order.status)}
                 </span>
               </span>
               <span className="mt-0.5 block truncate text-xs text-gray-500">
@@ -330,19 +316,19 @@ export default function OrderAccordion({ order, expanded, onToggle, onStatusChan
             />
           </span>
 
-          <span className="col-span-2 line-clamp-2 min-w-0 text-xs leading-5 text-gray-500 lg:col-span-1 lg:text-sm">
-            {address.preview || "Address unavailable"}
+            <span className="col-span-2 line-clamp-2 min-w-0 text-xs leading-5 text-gray-500 lg:col-span-1 lg:text-sm">
+            {address.preview}
           </span>
 
           <span>
-            <span className="block text-base font-bold text-gray-900 lg:text-sm">{rupee(total)}</span>
+            <span className="block text-base font-bold text-gray-900 lg:text-sm">{Number.isFinite(total) ? rupee(total) : NA}</span>
             <span className="block text-xs text-gray-400">
               {itemCount} {itemCount === 1 ? "item" : "items"}
             </span>
           </span>
           <span className="text-right lg:text-left">
-            <span className="block text-sm font-semibold text-gray-800">{when.time || "—"}</span>
-            <span className="block text-xs text-gray-400">{when.date}</span>
+            <span className="block text-sm font-semibold text-gray-800">{when.time || NA}</span>
+            <span className="block text-xs text-gray-400">{when.date || NA}</span>
           </span>
         </button>
 
@@ -382,7 +368,7 @@ export default function OrderAccordion({ order, expanded, onToggle, onStatusChan
         <div id={panelId} role="region" aria-label={`Details for order ${order.id}`} inert={!expanded} className="min-h-0 overflow-hidden">
           <div className="border-t border-gray-100 bg-[#f7f8fb] px-3 py-4 sm:px-5 sm:py-5">
             <p className="break-all text-xs text-gray-400">
-              Order ID <span className="font-medium text-gray-500">{order.id}</span>
+              Order number <span className="font-medium text-gray-500">{orderLabel}</span>
             </p>
 
             <div className="mt-4 grid grid-cols-1 gap-5 lg:grid-cols-3">
@@ -392,31 +378,34 @@ export default function OrderAccordion({ order, expanded, onToggle, onStatusChan
                   Order Items ({itemCount})
                 </h3>
                 <ul className="mt-3 space-y-2.5">
-                  {order.items.length === 0 && <li className="text-sm text-gray-500">No items on this order.</li>}
-                  {order.items.map((item) => (
+                  {order.items.length === 0 && <li className="text-sm text-gray-500">{NA}</li>}
+                  {order.items.map((item) => {
+                    const line = Number.isFinite(item.price) ? item.price * item.quantity : Number.NaN;
+                    return (
                     <li key={item.id} className="flex items-center gap-3">
                       <ItemThumb name={item.name} image={item.image} />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-start justify-between gap-3">
-                          <p className="truncate text-sm font-medium text-gray-900">{item.name}</p>
+                          <p className="truncate text-sm font-medium text-gray-900">{orNA(item.name)}</p>
                           <p className="shrink-0 text-right text-sm font-semibold text-gray-900">
-                            {item.mrp != null && item.mrp > item.price && (
+                            {item.mrp != null && Number.isFinite(item.price) && item.mrp > item.price && (
                               <span className="mr-1.5 text-xs font-normal text-gray-400 line-through">{rupee(item.mrp * item.quantity)}</span>
                             )}
-                            {rupee(item.price * item.quantity)}
+                            {Number.isFinite(line) ? rupee(line) : NA}
                           </p>
                         </div>
                         <div className="mt-0.5 flex items-center justify-between gap-3 text-xs text-gray-400">
-                          <span className="truncate">{item.unit || " "}</span>
-                          <span className="shrink-0">Qty: {item.quantity}</span>
+                          <span className="truncate">{orNA(item.unit)}</span>
+                          <span className="shrink-0">Qty: {Number.isFinite(item.quantity) ? item.quantity : NA}</span>
                         </div>
                       </div>
                     </li>
-                  ))}
+                    );
+                  })}
                 </ul>
                 <div className="mt-4 flex items-center justify-between border-t border-gray-200 pt-3">
                   <span className="text-sm text-gray-500">Total Amount</span>
-                  <span className="text-lg font-bold text-gray-900">{rupee(total)}</span>
+                  <span className="text-lg font-bold text-gray-900">{Number.isFinite(total) ? rupee(total) : NA}</span>
                 </div>
               </section>
 
@@ -432,10 +421,12 @@ export default function OrderAccordion({ order, expanded, onToggle, onStatusChan
                         {line}
                       </p>
                     ))}
-                    {address.phone && (
+                    {address.phone !== NA ? (
                       <a href={`tel:${address.phone.replace(/\s/g, "")}`} className="mt-1 inline-block font-medium text-green-700">
                         {address.phone}
                       </a>
+                    ) : (
+                      <p className="mt-1 font-medium text-gray-900">{NA}</p>
                     )}
                   </div>
                   <a
@@ -467,7 +458,7 @@ export default function OrderAccordion({ order, expanded, onToggle, onStatusChan
                   <span className="absolute bottom-2 left-[5px] top-2 w-px bg-gray-200" aria-hidden />
                   {steps.map((step) => {
                     const stamp = clock(step.at).both;
-                    const note = step.state === "pending" ? "Pending" : stamp || (step.state === "current" ? "In progress" : "Completed");
+                    const note = stamp || NA;
                     const dot =
                       step.key === "cancelled"
                         ? "border-rose-500 bg-rose-500"
@@ -541,7 +532,7 @@ export default function OrderAccordion({ order, expanded, onToggle, onStatusChan
                         disabled={closed || !onStatusChange}
                         onClick={() => changeStatus("cancelled")}
                       />
-                      <MenuItem label={copied ? "Copied" : "Copy Order ID"} onClick={copyId} icon={copied ? <Check size={14} /> : <Copy size={14} />} />
+                      <MenuItem label={copied ? "Copied" : "Copy Order Number"} onClick={copyId} icon={copied ? <Check size={14} /> : <Copy size={14} />} />
                     </div>
                   )}
                 </div>
