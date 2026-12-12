@@ -95,6 +95,8 @@ function imageOf(value: string) {
   return "";
 }
 
+
+
 function readItems(value: unknown): CartItem[] {
   let rows: unknown = value;
   if (typeof value === "string") {
