@@ -5,16 +5,21 @@ import {
   Banknote,
   Check,
   ChevronDown,
-  Copy,
+  Clock3,
+  ExternalLink,
+  History,
   MapPin,
+  Package,
   ShoppingBag,
-  ShoppingCart,
+  Trash2,
   Truck,
+  UserRound,
 } from "lucide-react";
 
 export type OrderStatus =
   | "pending"
   | "accepted"
+  | "processing"
   | "preparing"
   | "out_for_delivery"
   | "delivered"
@@ -51,61 +56,53 @@ export type OrderAccordionData = {
   address?: OrderAccordionAddress;
   paymentMethod?: string;
   statusTimes?: Partial<Record<string, string>>;
+  statusRemarks?: Partial<Record<string, string>>;
 };
 
 type OrderAccordionProps = {
   order: OrderAccordionData;
   expanded: boolean;
   onToggle: () => void;
-  onStatusChange?: (status: OrderStatus) => void;
+  onStatusChange?: (status: OrderStatus, remarks: string) => void | Promise<void>;
 };
+
+type DetailTab = "items" | "delivery" | "timeline";
 
 const NA = "NA";
 
-const STATUS_ORDER: OrderStatus[] = [
-  "pending",
-  "accepted",
-  "preparing",
-  "out_for_delivery",
-  "delivered",
-];
-
 const STATUS_LABEL: Record<OrderStatus, string> = {
-  pending: "Pending",
+  pending: "Just Arrived",
   accepted: "Accepted",
+  processing: "Processing",
   preparing: "Preparing",
   out_for_delivery: "Out for Delivery",
   delivered: "Delivered",
   cancelled: "Cancelled",
 };
 
-const BADGE_LABEL: Record<OrderStatus, string> = {
-  ...STATUS_LABEL,
-  pending: "New",
-};
-
-const STATUS_STYLE: Record<OrderStatus, string> = {
-  pending: "bg-emerald-50 text-emerald-700",
+const STATUS_PILL: Record<OrderStatus, string> = {
+  pending: "bg-[#fff1cc] text-amber-700",
   accepted: "bg-indigo-50 text-indigo-700",
-  preparing: "bg-amber-50 text-amber-700",
+  processing: "bg-sky-50 text-sky-700",
+  preparing: "bg-sky-50 text-sky-700",
   out_for_delivery: "bg-sky-50 text-sky-700",
-  delivered: "bg-green-50 text-green-700",
-  cancelled: "bg-rose-50 text-rose-700",
+  delivered: "bg-emerald-50 text-emerald-700",
+  cancelled: "bg-rose-50 text-rose-600",
 };
 
-const STATUS_TEXT: Record<OrderStatus, string> = {
-  pending: "text-gray-700",
-  accepted: "text-indigo-700",
-  preparing: "text-amber-700",
-  out_for_delivery: "text-sky-700",
-  delivered: "text-green-700",
-  cancelled: "text-rose-700",
+const STATUS_DOT: Record<OrderStatus, string> = {
+  pending: "bg-amber-500",
+  accepted: "bg-indigo-500",
+  processing: "bg-sky-500",
+  preparing: "bg-sky-500",
+  out_for_delivery: "bg-sky-500",
+  delivered: "bg-emerald-500",
+  cancelled: "bg-rose-500",
 };
 
-const TIMELINE: { status: OrderStatus; label: string }[] = [
+const PROGRESS: { status: OrderStatus; label: string }[] = [
   { status: "pending", label: "Order Placed" },
-  { status: "accepted", label: "Order Accepted" },
-  { status: "preparing", label: "Preparing" },
+  { status: "processing", label: "Processing" },
   { status: "out_for_delivery", label: "Out for Delivery" },
   { status: "delivered", label: "Delivered" },
 ];
@@ -149,19 +146,6 @@ function clock(iso?: string) {
   return { time, date: day, both: `${time} · ${day}` };
 }
 
-function timeAgo(iso?: string) {
-  if (!iso || Number.isNaN(new Date(iso).getTime())) return "";
-  const seconds = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
-  if (seconds < 60) return "just now";
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes} min${minutes === 1 ? "" : "s"} ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} hour${hours === 1 ? "" : "s"} ago`;
-  const days = Math.round(hours / 24);
-  if (days < 7) return `${days} day${days === 1 ? "" : "s"} ago`;
-  return clock(iso).date;
-}
-
 function phoneLabel(phone?: string) {
   const digits = filled(phone).replace(/\D/g, "");
   if (!digits) return "";
@@ -171,26 +155,21 @@ function phoneLabel(phone?: string) {
 
 function paymentLabel(value?: string) {
   const text = filled(value);
-  if (!text) return NA;
+  if (!text) return "Cash on Delivery";
   const key = text.toLowerCase().replace(/[\s-]+/g, "_");
   if (key === "cod" || key === "cash" || key === "cash_on_delivery") return "Cash on Delivery";
   return text.replaceAll("_", " ");
 }
 
-function addressParts(address?: OrderAccordionAddress) {
-  const name = orNA(address?.name);
-  const flat = orNA(address?.flat);
-  const tower = orNA(address?.tower);
-  const street = orNA(address?.street);
-  const city = orNA(address?.city);
-  const state = orNA(address?.state);
-  const pincode = orNA(address?.pincode);
-  const phone = phoneLabel(address?.phone) || NA;
-  const cityLine = [city, state].filter((part) => part !== NA).join(", ") || NA;
-  const lines = [name, `Flat ${flat}`, `Tower ${tower}`, street, cityLine, pincode];
-  const preview = [flat !== NA ? `Flat ${flat}` : "", tower !== NA ? `Tower ${tower}` : ""].filter(Boolean).join(", ") || NA;
-  const mapQuery = lines.filter((line) => line !== NA).concat(phone === NA ? [] : [phone]).join(", ");
-  return { name, lines, preview, phone, mapQuery };
+function placeLine(address?: OrderAccordionAddress) {
+  const flat = filled(address?.flat);
+  const tower = filled(address?.tower);
+  const parts = [flat ? `Flat ${flat}` : "", tower ? `Tower ${tower}` : ""].filter(Boolean);
+  return parts.join(", ");
+}
+
+function areaLine(address?: OrderAccordionAddress) {
+  return [filled(address?.street), filled(address?.city)].filter(Boolean).join(", ");
 }
 
 function ItemThumb({ name, image }: { name: string; image?: string }) {
@@ -212,268 +191,287 @@ function ItemThumb({ name, image }: { name: string; image?: string }) {
   );
 }
 
+function StatusMark({ status }: { status: OrderStatus }) {
+  const icon =
+    status === "delivered" ? (
+      <Check size={13} strokeWidth={2.5} />
+    ) : status === "processing" || status === "preparing" || status === "out_for_delivery" ? (
+      <Package size={13} />
+    ) : status === "cancelled" ? (
+      <Trash2 size={13} />
+    ) : (
+      <Clock3 size={13} />
+    );
+  return (
+    <span className={`inline-flex w-fit shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ${STATUS_PILL[status]}`}>
+      {icon}
+      {STATUS_LABEL[status]}
+    </span>
+  );
+}
+
 export default function OrderAccordion({ order, expanded, onToggle, onStatusChange }: OrderAccordionProps) {
   const panelId = useId();
-  const menuRef = useRef<HTMLDivElement>(null);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const itemsRef = useRef<HTMLElement>(null);
+  const deliveryRef = useRef<HTMLElement>(null);
+  const timelineRef = useRef<HTMLElement>(null);
+  const [tab, setTab] = useState<DetailTab>("items");
+  const [saving, setSaving] = useState(false);
   const status = isOrderStatus(order.status) ? order.status : "pending";
   const known = isOrderStatus(order.status);
-  const rank = STATUS_ORDER.indexOf(status);
-  const address = addressParts(order.address);
+  const justArrived = status === "pending";
+  const addressName = orNA(order.address?.name);
+  const phone = phoneLabel(order.address?.phone);
+  const place = placeLine(order.address);
+  const area = areaLine(order.address);
   const when = clock(order.createdAt);
-  const ago = timeAgo(order.createdAt);
   const itemCount = order.items.length;
   const total = Number.isFinite(order.total) ? order.total : Number.NaN;
-  const orderLabel = orNA(order.orderNumber);
+  const orderLabel = filled(order.orderNumber) || order.id;
   const cancelled = status === "cancelled";
   const closed = cancelled || status === "delivered";
+  const mapQuery = [place, area, filled(order.address?.state), filled(order.address?.pincode)].filter(Boolean).join(", ");
 
   useEffect(() => {
-    if (!expanded) setMenuOpen(false);
+    if (!expanded) setTab("items");
   }, [expanded]);
 
-  useEffect(() => {
-    if (!menuOpen) return undefined;
-    const onPointerDown = (event: MouseEvent) => {
-      const target = event.target;
-      if (!(target instanceof Node) || !menuRef.current?.contains(target)) setMenuOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMenuOpen(false);
-    };
-    document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [menuOpen]);
-
-  function changeStatus(next: OrderStatus) {
-    setMenuOpen(false);
-    if (next !== status) onStatusChange?.(next);
-  }
-
-  async function copyId() {
+  async function changeStatus(next: OrderStatus, remarks: string) {
+    if (next === status || !onStatusChange || saving) return;
+    setSaving(true);
     try {
-      await navigator.clipboard.writeText(order.orderNumber || order.id);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1400);
+      await onStatusChange(next, remarks);
     } catch {
-      setCopied(false);
+      return;
+    } finally {
+      setSaving(false);
     }
-    setMenuOpen(false);
   }
+
+  const rankStatus = status === "preparing" || status === "accepted" ? "processing" : status;
+  const progressRank = PROGRESS.findIndex((step) => step.status === rankStatus);
+  const remarkFor = (key: string) =>
+    filled(order.statusRemarks?.[key]) || (key === "processing" ? filled(order.statusRemarks?.preparing) : "");
 
   const steps = cancelled
     ? [
-        { key: "placed", label: "Order Placed", at: order.createdAt, state: "done" as const },
-        {
-          key: "cancelled",
-          label: "Cancelled",
-          at: order.statusTimes?.cancelled,
-          state: "current" as const,
-        },
+        { key: "placed", label: "Order Placed", at: order.createdAt, state: "done" as const, remarks: remarkFor("pending") },
+        { key: "cancelled", label: "Cancelled", at: order.statusTimes?.cancelled, state: "current" as const, remarks: remarkFor("cancelled") },
       ]
-    : TIMELINE.map((step, index) => {
-        const at = step.status === "pending" ? order.createdAt : order.statusTimes?.[step.status];
-        const state = index < rank || (index === rank && status === "delivered") ? "done" : index === rank ? "current" : "pending";
-        return { key: step.status, label: step.label, at, state: state as "done" | "current" | "pending" };
+    : PROGRESS.map((step, index) => {
+        const at =
+          step.status === "pending"
+            ? order.createdAt
+            : step.status === "processing"
+              ? order.statusTimes?.processing || order.statusTimes?.preparing
+              : order.statusTimes?.[step.status];
+        const state = index < progressRank || status === "delivered" ? "done" : index === progressRank ? "current" : "pending";
+        return {
+          key: step.status,
+          label: step.label,
+          at,
+          state: state as "done" | "current" | "pending",
+          remarks: remarkFor(step.status),
+        };
       });
 
+  function openTab(next: DetailTab) {
+    setTab(next);
+    const target = next === "items" ? itemsRef : next === "delivery" ? deliveryRef : timelineRef;
+    target.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  const primary =
+    status === "pending" || status === "accepted"
+      ? { label: "Accept & Start Preparing", next: "processing" as const, remarks: "Order accepted and preparation started.", icon: <Check size={16} /> }
+      : status === "processing" || status === "preparing"
+        ? { label: "Mark Out for Delivery", next: "out_for_delivery" as const, remarks: "Order is out for delivery.", icon: <Truck size={16} /> }
+        : status === "out_for_delivery"
+          ? { label: "Mark as Delivered", next: "delivered" as const, remarks: "Order delivered successfully.", icon: <Check size={16} /> }
+          : null;
+
   return (
-    <article className={`overflow-hidden rounded-2xl border bg-white shadow-sm ${expanded ? "border-green-200" : "border-gray-200"}`}>
-      <div className="flex flex-col gap-3 p-3 sm:p-4 lg:flex-row lg:items-center lg:gap-4">
-        <button
-          type="button"
-          onClick={onToggle}
-          aria-expanded={expanded}
-          aria-controls={panelId}
-          className="grid min-w-0 flex-1 grid-cols-2 items-center gap-x-4 gap-y-3 rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-green-600 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1.2fr)_6.25rem_7.25rem] lg:gap-4"
-        >
-          <span className="col-span-2 flex min-w-0 items-start gap-3 lg:col-span-1 lg:items-center">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600">
-              <ShoppingCart size={18} />
+    <article
+      className={`@container overflow-hidden rounded-2xl border shadow-sm ${
+        "border-gray-200 bg-white"
+      }`}
+    >
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={expanded}
+        aria-controls={panelId}
+        className="flex w-full items-start gap-3 px-4 py-4 text-left outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 @min-[980px]:items-center @min-[980px]:gap-5 @min-[980px]:px-5"
+      >
+        <span className={`mt-4 h-2.5 w-2.5 shrink-0 rounded-full @min-[980px]:mt-0 ${known ? STATUS_DOT[status] : "bg-gray-300"}`} />
+
+        <span className="flex min-w-0 flex-1 flex-col gap-3 @min-[980px]:flex-row @min-[980px]:items-center @min-[980px]:gap-6">
+          <span className="flex min-w-0 items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
+              <ShoppingBag size={18} />
             </span>
-            <span className="min-w-0 flex-1">
-              <span className="flex items-center gap-2">
-                <span className="truncate text-sm font-semibold text-gray-900" title={order.orderNumber || order.id}>
+            <span className="min-w-0">
+              <span className="flex flex-wrap items-center gap-2">
+                <span className="truncate text-sm font-bold text-gray-900" title={orderLabel}>
                   #{orderLabel}
                 </span>
-                <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${STATUS_STYLE[status]}`}>
-                  {known ? BADGE_LABEL[status] : orNA(order.status)}
-                </span>
+                {justArrived && (
+                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold tracking-wide text-amber-700">
+                    NEW · JUST ARRIVED
+                  </span>
+                )}
               </span>
               <span className="mt-0.5 block truncate text-xs text-gray-500">
-                {address.name}
-                {ago ? ` · ${ago}` : ""}
+                {when.time || NA}
+                {" · "}
+                {itemCount} {itemCount === 1 ? "item" : "items"}
               </span>
             </span>
-            <ChevronDown
-              size={18}
-              className={`mt-1 shrink-0 text-gray-400 transition-transform lg:hidden ${expanded ? "rotate-180" : ""}`}
-            />
           </span>
 
-            <span className="col-span-2 line-clamp-2 min-w-0 text-xs leading-5 text-gray-500 lg:col-span-1 lg:text-sm">
-            {address.preview}
-          </span>
-
-          <span>
-            <span className="block text-base font-bold text-gray-900 lg:text-sm">{Number.isFinite(total) ? rupee(total) : NA}</span>
-            <span className="block text-xs text-gray-400">
-              {itemCount} {itemCount === 1 ? "item" : "items"}
+          <span className="min-w-0">
+            <span className="flex items-center gap-2 text-sm font-semibold text-gray-900">
+              <UserRound size={15} className="shrink-0 text-gray-400" />
+              <span className="truncate">{addressName}</span>
             </span>
+            <span className="mt-0.5 block truncate pl-[23px] text-xs text-gray-500">{phone || NA}</span>
           </span>
-          <span className="text-right lg:text-left">
-            <span className="block text-sm font-semibold text-gray-800">{when.time || NA}</span>
-            <span className="block text-xs text-gray-400">{when.date || NA}</span>
-          </span>
-        </button>
 
-        <div className="flex items-center gap-1.5 sm:shrink-0">
-          <button
-            type="button"
-            onClick={onToggle}
-            aria-label={expanded ? "Collapse order" : "Expand order"}
-            className="hidden h-9 w-9 items-center justify-center rounded-full text-gray-400 hover:bg-gray-50 lg:flex"
-          >
-            <ChevronDown size={18} className={`transition-transform ${expanded ? "rotate-180" : ""}`} />
-          </button>
-          <label className="relative w-full lg:w-[9.75rem]">
-            <span className="sr-only">Order status</span>
-            <select
-              value={known ? status : order.status}
-              onChange={(event) => {
-                const next = event.target.value;
-                if (isOrderStatus(next)) changeStatus(next);
-              }}
-              disabled={!onStatusChange}
-              className={`h-11 w-full appearance-none rounded-full border border-gray-200 bg-white pl-3 pr-8 text-xs font-semibold outline-none focus:border-green-600 disabled:cursor-default lg:h-9 ${STATUS_TEXT[status]}`}
-            >
-              {!known && <option value={order.status}>{order.status}</option>}
-              {(Object.keys(STATUS_LABEL) as OrderStatus[]).map((key) => (
-                <option key={key} value={key}>
-                  {STATUS_LABEL[key]}
-                </option>
-              ))}
-            </select>
-            <ChevronDown size={14} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-gray-400" />
-          </label>
-        </div>
-      </div>
+          <span className="flex min-w-0 items-center gap-2 text-sm text-gray-500">
+            <MapPin size={15} className="shrink-0 text-gray-400" />
+            <span className="truncate">{place || area || NA}</span>
+          </span>
+
+          <span className="flex items-center justify-between gap-3 @min-[980px]:contents">
+            <span className="text-lg font-bold text-emerald-600">{Number.isFinite(total) ? rupee(total) : NA}</span>
+            <StatusMark status={known ? status : "pending"} />
+          </span>
+        </span>
+
+        <ChevronDown size={18} className={`mt-3 shrink-0 text-gray-400 transition-transform @min-[980px]:mt-0 ${expanded ? "rotate-180" : ""}`} />
+      </button>
 
       <div className={`grid transition-[grid-template-rows] duration-300 ease-out motion-reduce:transition-none ${expanded ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>
-        <div id={panelId} role="region" aria-label={`Details for order ${order.id}`} inert={!expanded} className="min-h-0 overflow-hidden">
-          <div className="border-t border-gray-100 bg-[#f7f8fb] px-3 py-4 sm:px-5 sm:py-5">
-            <p className="break-all text-xs text-gray-400">
-              Order number <span className="font-medium text-gray-500">{orderLabel}</span>
-            </p>
+        <div id={panelId} role="region" aria-label={`Details for order ${orderLabel}`} inert={!expanded} className="min-h-0 overflow-hidden">
+          <div className="border-t border-gray-100 px-4 pb-4 pt-1 @min-[860px]:px-5 @min-[860px]:pb-5">
+            <div className="flex gap-6 border-b border-black/5">
+              {(
+                [
+                  ["items", `Items (${itemCount})`, ShoppingBag],
+                  ["delivery", "Delivery", MapPin],
+                  ["timeline", "Timeline", Clock3],
+                ] as const
+              ).map(([id, label, Icon]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => openTab(id)}
+                  className={`inline-flex items-center gap-1.5 border-b-2 px-1 py-3 text-sm font-semibold ${
+                    tab === id ? "border-emerald-600 text-emerald-700" : "border-transparent text-gray-500 hover:text-gray-700"
+                  }`}
+                >
+                  <Icon size={15} />
+                  {label}
+                </button>
+              ))}
+            </div>
 
-            <div className="mt-4 grid grid-cols-1 gap-5 lg:grid-cols-3">
-              <section>
-                <h3 className="flex items-center gap-2 text-sm font-semibold text-gray-900">
-                  <ShoppingBag size={15} className="text-gray-400" />
-                  Order Items ({itemCount})
-                </h3>
-                <ul className="mt-3 space-y-2.5">
-                  {order.items.length === 0 && <li className="text-sm text-gray-500">{NA}</li>}
+            <div className="grid grid-cols-1 gap-8 pt-5 @min-[900px]:grid-cols-[minmax(0,1.15fr)_minmax(0,0.95fr)_minmax(0,0.9fr)] @min-[900px]:gap-10">
+              <section ref={itemsRef}>
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-semibold text-gray-900">Order Items</h3>
+                  <span className="text-xs text-gray-400">
+                    {itemCount} {itemCount === 1 ? "item" : "items"}
+                  </span>
+                </div>
+                <ul className="mt-3 divide-y divide-black/5">
+                  {order.items.length === 0 && <li className="py-3 text-sm text-gray-500">{NA}</li>}
                   {order.items.map((item) => {
                     const line = Number.isFinite(item.price) ? item.price * item.quantity : Number.NaN;
+                    const detail = [filled(item.unit), Number.isFinite(item.price) ? rupee(item.price) : ""].filter(Boolean).join(" · ");
                     return (
-                    <li key={item.id} className="flex items-center gap-3">
-                      <ItemThumb name={item.name} image={item.image} />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-start justify-between gap-3">
-                          <p className="truncate text-sm font-medium text-gray-900">{orNA(item.name)}</p>
-                          <p className="shrink-0 text-right text-sm font-semibold text-gray-900">
-                            {item.mrp != null && Number.isFinite(item.price) && item.mrp > item.price && (
-                              <span className="mr-1.5 text-xs font-normal text-gray-400 line-through">{rupee(item.mrp * item.quantity)}</span>
-                            )}
-                            {Number.isFinite(line) ? rupee(line) : NA}
-                          </p>
+                      <li key={item.id} className="flex items-center gap-3 py-3">
+                        <ItemThumb name={item.name} image={item.image} />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-semibold text-gray-900">{orNA(item.name)}</p>
+                          <p className="mt-0.5 truncate text-xs text-gray-400">{detail || NA}</p>
                         </div>
-                        <div className="mt-0.5 flex items-center justify-between gap-3 text-xs text-gray-400">
-                          <span className="truncate">{orNA(item.unit)}</span>
-                          <span className="shrink-0">Qty: {Number.isFinite(item.quantity) ? item.quantity : NA}</span>
-                        </div>
-                      </div>
-                    </li>
+                        <p className="shrink-0 text-sm font-semibold text-gray-900">{Number.isFinite(line) ? rupee(line) : NA}</p>
+                      </li>
                     );
                   })}
                 </ul>
-                <div className="mt-4 flex items-center justify-between border-t border-gray-200 pt-3">
+                <div className="mt-1 flex items-center justify-between border-t border-black/5 pt-3">
                   <span className="text-sm text-gray-500">Total Amount</span>
-                  <span className="text-lg font-bold text-gray-900">{Number.isFinite(total) ? rupee(total) : NA}</span>
+                  <span className="text-lg font-bold text-emerald-600">{Number.isFinite(total) ? rupee(total) : NA}</span>
                 </div>
               </section>
 
-              <section className="space-y-5">
-                <div>
-                  <h3 className="flex items-center gap-2 text-sm font-semibold text-gray-900">
-                    <MapPin size={15} className="text-gray-400" />
-                    Delivery Address
-                  </h3>
-                  <div className="mt-3 space-y-0.5 text-sm leading-6 text-gray-600">
-                    {address.lines.map((line, index) => (
-                      <p key={`${line}-${index}`} className={index === 0 ? "font-semibold text-gray-900" : ""}>
-                        {line}
-                      </p>
-                    ))}
-                    {address.phone !== NA ? (
-                      <a href={`tel:${address.phone.replace(/\s/g, "")}`} className="mt-1 inline-block font-medium text-green-700">
-                        {address.phone}
-                      </a>
-                    ) : (
-                      <p className="mt-1 font-medium text-gray-900">{NA}</p>
-                    )}
-                  </div>
-                  <a
-                    href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address.mapQuery)}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="mt-2 inline-flex items-center gap-1.5 text-sm font-semibold text-green-700"
-                  >
-                    <MapPin size={14} />
-                    View on Map
-                  </a>
+              <section ref={deliveryRef}>
+                <h3 className="flex items-center gap-2 text-sm font-semibold text-gray-900">
+                  <MapPin size={15} className="text-emerald-600" />
+                  Delivery Address
+                </h3>
+                <div className="mt-4 space-y-2.5 text-sm text-gray-700">
+                  <p className="flex items-center gap-2.5 font-semibold text-gray-900">
+                    <UserRound size={15} className="text-gray-400" />
+                    {addressName}
+                  </p>
+                  <p className="pl-[26px] text-gray-500">{phone || NA}</p>
+                  <p className="flex items-start gap-2.5">
+                    <MapPin size={15} className="mt-0.5 shrink-0 text-gray-400" />
+                    <span>
+                      <span className="block">{place || NA}</span>
+                      {area && <span className="mt-0.5 block text-gray-500">{area}</span>}
+                    </span>
+                  </p>
                 </div>
-
-                <div>
+                <a
+                  href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapQuery || "14th Avenue Road, Noida")}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                >
+                  <MapPin size={13} />
+                  View on Map
+                  <ExternalLink size={12} />
+                </a>
+                <div className="mt-5">
                   <h3 className="flex items-center gap-2 text-sm font-semibold text-gray-900">
                     <Banknote size={15} className="text-gray-400" />
                     Payment Method
                   </h3>
-                  <p className="mt-3 inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700">
-                    <Banknote size={14} />
+                  <p className="mt-3 inline-flex items-center rounded-full bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-700">
                     {paymentLabel(order.paymentMethod)}
                   </p>
                 </div>
               </section>
 
-              <section>
-                <h3 className="text-sm font-semibold text-gray-900">Order Timeline</h3>
+              <section ref={timelineRef}>
+                <h3 className="flex items-center gap-2 text-sm font-semibold text-gray-900">
+                  <Clock3 size={15} className="text-gray-400" />
+                  Order Progress
+                </h3>
                 <ol className="relative mt-4 space-y-4 pl-6">
-                  <span className="absolute bottom-2 left-[5px] top-2 w-px bg-gray-200" aria-hidden />
+                  <span className="absolute bottom-2 left-[7px] top-2 w-px bg-gray-200" aria-hidden />
                   {steps.map((step) => {
                     const stamp = clock(step.at).both;
-                    const note = stamp || NA;
-                    const dot =
-                      step.key === "cancelled"
-                        ? "border-rose-500 bg-rose-500"
-                        : step.state === "pending"
-                          ? "border-gray-300 bg-white"
-                          : step.state === "current"
-                            ? "border-green-600 bg-white ring-4 ring-green-100"
-                            : "border-green-600 bg-green-600";
+                    const done = step.state === "done" || step.state === "current";
+                    const dot = cancelled && step.key === "cancelled"
+                      ? "border-rose-500 bg-rose-500 text-white"
+                      : step.state === "pending"
+                        ? "border-gray-300 bg-white text-transparent"
+                        : justArrived
+                          ? "border-amber-500 bg-amber-500 text-white"
+                          : "border-emerald-600 bg-emerald-600 text-white";
                     return (
                       <li key={step.key} className="relative">
-                        <span className={`absolute -left-6 top-0.5 h-3 w-3 rounded-full border-2 ${dot}`} />
-                        <p className={`text-sm font-semibold ${step.state === "pending" ? "text-gray-400" : "text-gray-900"}`}>
-                          {step.label}
-                        </p>
-                        <p className="text-xs text-gray-400">{note}</p>
+                        <span className={`absolute -left-6 top-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full border-2 ${dot}`}>
+                          {done && step.state !== "pending" ? <Check size={9} strokeWidth={3} /> : null}
+                        </span>
+                        <p className={`text-sm font-semibold ${step.state === "pending" ? "text-gray-400" : "text-gray-900"}`}>{step.label}</p>
+                        {stamp ? <p className="text-xs text-gray-400">{stamp}</p> : null}
+                        {step.remarks ? <p className="text-xs text-gray-500">{step.remarks}</p> : null}
                       </li>
                     );
                   })}
@@ -481,125 +479,41 @@ export default function OrderAccordion({ order, expanded, onToggle, onStatusChan
               </section>
             </div>
 
-            <div className="mt-5 border-t border-gray-200 pt-4">
-              <p className="text-xs font-semibold uppercase tracking-wide text-gray-400">Quick Actions</p>
-              <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-                <ActionButton
-                  label="Accept Order"
-                  icon={<Check size={15} />}
-                  tone="green"
-                  disabled={closed || rank !== 0 || !onStatusChange}
-                  onClick={() => changeStatus("accepted")}
-                />
-                <ActionButton
-                  label="Mark as Shipped"
-                  icon={<Truck size={15} />}
-                  tone="sky"
-                  disabled={closed || (rank !== 1 && rank !== 2) || !onStatusChange}
-                  onClick={() => changeStatus("out_for_delivery")}
-                />
-                <ActionButton
-                  label="Mark as Delivered"
-                  icon={<Check size={15} />}
-                  tone="green"
-                  disabled={closed || rank !== 3 || !onStatusChange}
-                  onClick={() => changeStatus("delivered")}
-                />
-                <div ref={menuRef} className="relative sm:ml-auto">
-                  <button
-                    type="button"
-                    aria-expanded={menuOpen}
-                    aria-haspopup="menu"
-                    onClick={() => setMenuOpen((open) => !open)}
-                    className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-xl px-3 text-sm font-semibold text-gray-600 hover:bg-white sm:h-10 sm:w-auto"
-                  >
-                    More Actions
-                    <ChevronDown size={15} className={`transition-transform ${menuOpen ? "rotate-180" : ""}`} />
-                  </button>
-                  {menuOpen && (
-                    <div
-                      role="menu"
-                      className="z-20 mt-1 w-full rounded-xl border border-gray-200 bg-white p-1 shadow-lg sm:absolute sm:bottom-[calc(100%+6px)] sm:right-0 sm:mt-0 sm:w-52"
-                    >
-                      <MenuItem
-                        label="Mark as Preparing"
-                        disabled={closed || rank !== 1 || !onStatusChange}
-                        onClick={() => changeStatus("preparing")}
-                      />
-                      <MenuItem
-                        label="Cancel Order"
-                        danger
-                        disabled={closed || !onStatusChange}
-                        onClick={() => changeStatus("cancelled")}
-                      />
-                      <MenuItem label={copied ? "Copied" : "Copy Order Number"} onClick={copyId} icon={copied ? <Check size={14} /> : <Copy size={14} />} />
-                    </div>
-                  )}
-                </div>
-              </div>
+            <div className="mt-5 flex flex-col gap-3 border-t border-gray-100 pt-4 @min-[720px]:flex-row @min-[720px]:items-center">
+              {primary && (
+                <button
+                  type="button"
+                  disabled={!onStatusChange || saving}
+                  onClick={() => changeStatus(primary.next, primary.remarks)}
+                  className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {primary.icon}
+                  {saving ? "Updating…" : primary.label}
+                </button>
+              )}
+              {!closed && (
+                <button
+                  type="button"
+                  disabled={!onStatusChange || saving}
+                  onClick={() => changeStatus("cancelled", "Order cancelled by admin.")}
+                  className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-rose-200 bg-white px-4 text-sm font-semibold text-rose-600 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <Trash2 size={15} />
+                  Cancel Order
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => openTab("timeline")}
+                className="inline-flex h-11 items-center justify-center gap-2 text-sm font-medium text-gray-500 hover:text-gray-800 @min-[720px]:ml-auto"
+              >
+                <History size={15} />
+                View Full History
+              </button>
             </div>
           </div>
         </div>
       </div>
     </article>
-  );
-}
-
-function ActionButton({
-  label,
-  icon,
-  tone,
-  disabled,
-  onClick,
-}: {
-  label: string;
-  icon: React.ReactNode;
-  tone: "green" | "sky";
-  disabled?: boolean;
-  onClick: () => void;
-}) {
-  const tones = {
-    green: "border-green-200 text-green-700 hover:bg-green-50",
-    sky: "border-sky-200 text-sky-700 hover:bg-sky-50",
-  };
-  return (
-    <button
-      type="button"
-      disabled={disabled}
-      onClick={onClick}
-      className={`inline-flex h-11 items-center justify-center gap-2 rounded-xl border bg-white px-3 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40 sm:h-10 ${tones[tone]}`}
-    >
-      {icon}
-      {label}
-    </button>
-  );
-}
-
-function MenuItem({
-  label,
-  onClick,
-  disabled,
-  danger,
-  icon,
-}: {
-  label: string;
-  onClick: () => void;
-  disabled?: boolean;
-  danger?: boolean;
-  icon?: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      role="menuitem"
-      disabled={disabled}
-      onClick={onClick}
-      className={`flex h-10 w-full items-center gap-2 rounded-lg px-3 text-left text-sm font-medium disabled:cursor-not-allowed disabled:opacity-40 ${
-        danger ? "text-rose-600 hover:bg-rose-50" : "text-gray-700 hover:bg-gray-50"
-      }`}
-    >
-      {icon}
-      {label}
-    </button>
   );
 }

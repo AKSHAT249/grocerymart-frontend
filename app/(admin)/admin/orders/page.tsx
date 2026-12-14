@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Bike, IndianRupee, Info, Search, ShoppingCart, Timer } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { CircleCheck, Clock, Cog, Info, LayoutGrid, Search, Truck } from "lucide-react";
 import dayjs from "dayjs";
 import { toast } from "react-toastify";
 import DateRangeFilter from "@/components/admin/DateRangeFilter";
@@ -9,9 +9,8 @@ import OrderAccordion, { type OrderStatus as CardStatus } from "@/components/adm
 import { TIMEZONE } from "@/utils/dateFilters";
 import api from "@/utils/axios";
 
-type OrderStatus = "pending" | "preparing" | "out_for_delivery" | "delivered" | "cancelled";
+type OrderStatus = "pending" | "processing" | "preparing" | "out_for_delivery" | "delivered" | "cancelled";
 type DateRange = { startDate: string; endDate: string };
-type Tone = "green" | "violet" | "sky" | "amber";
 type CartItem = { 
   id: string; 
   name: string; 
@@ -42,11 +41,13 @@ type AdminOrder = {
   status: string;
   payment_method?: string;
   status_times?: Partial<Record<string, string>>;
+  status_remarks?: Partial<Record<string, string>>;
   address?: OrderAddress;
 };
 
 const STATUS_LABEL: Record<OrderStatus, string> = {
   pending: "Pending",
+  processing: "Processing",
   preparing: "Preparing",
   out_for_delivery: "Out for Delivery",
   delivered: "Delivered",
@@ -55,15 +56,79 @@ const STATUS_LABEL: Record<OrderStatus, string> = {
 
 const STATUS_STYLE: Record<OrderStatus, string> = {
   pending: "bg-orange-50 text-orange-600",
+  processing: "bg-sky-50 text-sky-600",
   preparing: "bg-amber-50 text-amber-600",
   out_for_delivery: "bg-sky-50 text-sky-600",
   delivered: "bg-green-50 text-green-600",
   cancelled: "bg-rose-50 text-rose-600",
 };
 
+const FILTERS: {
+  id: string;
+  label: string;
+  icon: typeof Clock;
+  chip: string;
+  iconBox: string;
+  spark: string;
+  text: string;
+}[] = [
+  {
+    id: "all",
+    label: "All Orders",
+    icon: LayoutGrid,
+    chip: "border-emerald-600 bg-emerald-600 text-white",
+    iconBox: "",
+    spark: "",
+    text: "",
+  },
+  {
+    id: "pending",
+    label: "Pending",
+    icon: Clock,
+    chip: "border-[#f3e2b0] bg-[#fff8e8] text-amber-800",
+    iconBox: "bg-amber-100 text-amber-600",
+    spark: "text-amber-400",
+    text: "text-amber-600",
+  },
+  {
+    id: "processing",
+    label: "Preparing",
+    icon: Cog,
+    chip: "border-sky-200 bg-sky-50 text-sky-800",
+    iconBox: "bg-sky-100 text-sky-600",
+    spark: "text-sky-400",
+    text: "text-sky-600",
+  },
+  {
+    id: "out_for_delivery",
+    label: "Out for Delivery",
+    icon: Truck,
+    chip: "border-violet-200 bg-violet-50 text-violet-800",
+    iconBox: "bg-violet-100 text-violet-600",
+    spark: "text-violet-400",
+    text: "text-violet-600",
+  },
+  {
+    id: "delivered",
+    label: "Delivered",
+    icon: CircleCheck,
+    chip: "border-emerald-200 bg-emerald-50 text-emerald-800",
+    iconBox: "bg-emerald-100 text-emerald-600",
+    spark: "text-emerald-500",
+    text: "text-emerald-600",
+  },
+];
+
+function matchesStatus(orderStatus: string, filter: string) {
+  if (filter === "all") return true;
+  if (filter === "pending") return orderStatus === "pending" || orderStatus === "accepted";
+  if (filter === "processing") return orderStatus === "processing" || orderStatus === "preparing";
+  return orderStatus === filter;
+}
+
 const FLOW: [OrderStatus, string, string][] = [
   ["pending", "New / Pending", "Order received, awaiting review"],
-  ["preparing", "Preparing", "Items are being packed"],
+  ["processing", "Processing", "Items are being packed"],
   ["out_for_delivery", "Out for Delivery", "Order is on the way"],
   ["delivered", "Delivered", "Order delivered successfully"],
   ["cancelled", "Cancelled", "Order has been cancelled"],
@@ -127,23 +192,38 @@ function readItems(value: unknown): CartItem[] {
   });
 }
 
-function addressFrom(source: Record<string, unknown>): OrderAddress {
+function readAddress(row: Record<string, unknown>): OrderAddress {
   return {
-    receiver_name: textOf(source.receiver_name ?? source.recipient_name),
-    phone_number: textOf(source.phone_number ?? source.recipient_phone ?? source.recipient_number),
-    flat_number: textOf(source.flat_number ?? source.recipient_flat_number),
-    tower_name: textOf(source.tower_name ?? source.recipient_tower_name),
-    street: textOf(source.street ?? source.address_line ?? source.line1 ?? source.area),
-    city: textOf(source.city),
-    state: textOf(source.state),
-    pincode: textOf(source.pincode ?? source.postal_code ?? source.zip),
+    receiver_name: textOf(row.recipient_name),
+    phone_number: textOf(row.recipient_number),
+    flat_number: textOf(row.recipient_flat_number),
+    tower_name: textOf(row.recipient_tower_name),
+    street: "14th Avenue Road",
+    city: "Noida",
+    state: "Uttar Pradesh",
+    pincode: "201318",
   };
 }
 
-function readAddress(row: Record<string, unknown>): OrderAddress | undefined {
-  const nested = row.address;
-  const address = nested && typeof nested === "object" ? addressFrom(nested as Record<string, unknown>) : addressFrom(row);
-  if (Object.values(address).some(Boolean)) return address;
+function readRemarks(value: unknown) {
+  let rows = value;
+  if (typeof value === "string") {
+    try {
+      rows = JSON.parse(value);
+    } catch {
+      return undefined;
+    }
+  }
+  if (!Array.isArray(rows)) return undefined;
+  const remarks: Record<string, string> = {};
+  for (const entry of rows) {
+    if (!entry || typeof entry !== "object") continue;
+    const row = entry as Record<string, unknown>;
+    const status = textOf(row.status);
+    const note = textOf(row.remarks);
+    if (status && note) remarks[status] = note;
+  }
+  return Object.keys(remarks).length ? remarks : undefined;
 }
 
 function readStatusTimes(row: Record<string, unknown>) {
@@ -160,14 +240,15 @@ function readStatusTimes(row: Record<string, unknown>) {
 function normalizeOrder(row: Record<string, unknown>): AdminOrder {
   return {
     id: String(row.id ?? ""),
-    order_number: textOf(row.order_number ?? row.orderNumber) || undefined,
+    order_number: textOf(row.order_number) || undefined,
     address_id: String(row.address_id ?? ""),
-    cart_items: readItems(row.cart_items ?? row.cartItems),
+    cart_items: readItems(row.cart_items),
     total_amount: (row.total_amount as number | string | undefined) ?? (row.total as number | string | undefined) ?? 0,
     created_at: String(row.created_at ?? ""),
     status: String(row.status ?? "pending"),
     payment_method: textOf(row.payment_method ?? row.paymentMethod ?? row.payment_type) || undefined,
     status_times: readStatusTimes(row),
+    status_remarks: readRemarks(row.status_history),
     address: readAddress(row),
   };
 }
@@ -224,10 +305,6 @@ function wait(ms: number) {
 
 type OrderWindow = { startDate: string; endDate: string; orders: AdminOrder[] };
 
-function rupee(amount: number | string) {
-  return `₹${Number(amount).toLocaleString("en-IN")}`;
-}
-
 export default function OrdersPage() {
   const [orders, setOrders] = useState<AdminOrder[]>([]);
   console.log("orders", orders);
@@ -236,6 +313,7 @@ export default function OrdersPage() {
   const [loadError, setLoadError] = useState("");
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
+  const [newestFirst, setNewestFirst] = useState(true);
   const [openId, setOpenId] = useState("");
   const monthCache = useRef<OrderWindow | null>(null);
   const rangeCache = useRef(new Map<string, AdminOrder[]>());
@@ -280,6 +358,7 @@ export default function OrdersPage() {
       const response = await api.get("/api/orders/fetch-all-orders", {
         params: { startDate: fetchWindow.startDate, endDate: fetchWindow.endDate },
       });
+      console.log("orderssssssssssss", response.data)
       if (requestId.current !== id) return;
       const next = asOrderRows(response.data).map(normalizeOrder).filter((order) => order.id);
       if (!monthCache.current && fetchWindow === seed) {
@@ -320,7 +399,17 @@ export default function OrdersPage() {
     applyDateRange(range);
   };
 
-  const updateStatus = useCallback((id: string, status: CardStatus) => {
+  const updateStatus = useCallback(async (id: string, status: CardStatus, remarks: string) => {
+    try {
+      await api.patch(`/api/orders/orders/${id}/status`, {
+        order_id: id,
+        status,
+        remarks,
+      });
+    } catch (error) {
+      toast.error(loadErrorMessage(error));
+      throw error;
+    }
     const apply = (list: AdminOrder[]) =>
       list.map((order) =>
         order.id === id
@@ -328,6 +417,7 @@ export default function OrdersPage() {
               ...order,
               status,
               status_times: { ...order.status_times, [status]: new Date().toISOString() },
+              status_remarks: { ...order.status_remarks, [status]: remarks },
             }
           : order
       );
@@ -345,7 +435,7 @@ export default function OrdersPage() {
   const rows = useMemo(() => {
     const term = query.trim().toLowerCase();
     return orders
-      .filter((order) => (status === "all" ? true : order.status === status))
+      .filter((order) => matchesStatus(order.status, status))
       .filter((order) => {
         if (!term) return true;
         const address = order.address;
@@ -355,21 +445,21 @@ export default function OrdersPage() {
           address?.phone_number?.includes(term)
         );
       })
-      .sort((left, right) => new Date(right.created_at).getTime() - new Date(left.created_at).getTime());
-  }, [orders, query, status]);
+      .sort((left, right) => {
+        const diff = new Date(right.created_at).getTime() - new Date(left.created_at).getTime();
+        return newestFirst ? diff : -diff;
+      });
+  }, [orders, query, status, newestFirst]);
 
-  const summary = useMemo(() => {
-    const pending = orders.filter((order) => ["pending", "accepted", "preparing"].includes(order.status));
-    const onTheWay = orders.filter((order) => order.status === "out_for_delivery");
-    const collected = orders
-      .filter((order) => order.status === "delivered")
-      .reduce((sum, order) => sum + Number(order.total_amount), 0);
-    return {
-      total: orders.length,
-      pending: pending.length,
-      onTheWay: onTheWay.length,
-      collected,
-    };
+  const counts = useMemo(() => {
+    const tally = { pending: 0, processing: 0, out_for_delivery: 0, delivered: 0 };
+    for (const order of orders) {
+      if (matchesStatus(order.status, "pending")) tally.pending += 1;
+      else if (matchesStatus(order.status, "processing")) tally.processing += 1;
+      else if (order.status === "out_for_delivery") tally.out_for_delivery += 1;
+      else if (order.status === "delivered") tally.delivered += 1;
+    }
+    return tally;
   }, [orders]);
 
   return (
@@ -391,10 +481,20 @@ export default function OrdersPage() {
       </div>
 
       <div className="mt-5 grid grid-cols-2 gap-3 xl:grid-cols-4">
-        <StatCard label="Orders" value={String(summary.total)} tone="green" icon={<ShoppingCart size={18} />} loading={pending} />
-        <StatCard label="Pending Orders" value={String(summary.pending).padStart(2, "0")} tone="violet" icon={<Timer size={18} />} loading={pending} />
-        <StatCard label="Out for Delivery" value={String(summary.onTheWay).padStart(2, "0")} tone="sky" icon={<Bike size={18} />} loading={pending} />
-        <StatCard label="Amount Collected" value={rupee(summary.collected)} tone="amber" icon={<IndianRupee size={18} />} loading={pending} />
+        {FILTERS.filter((filter) => filter.id !== "all").map((filter) => (
+          <StatCard
+            key={filter.id}
+            label={filter.label}
+            count={counts[filter.id as keyof typeof counts]}
+            total={orders.length}
+            icon={filter.icon}
+            iconBox={filter.iconBox}
+            spark={filter.spark}
+            text={filter.text}
+            loading={pending}
+            onClick={() => setStatus(filter.id)}
+          />
+        ))}
       </div>
 
       <div className="mt-4 flex flex-col gap-3 sm:flex-row">
@@ -407,21 +507,40 @@ export default function OrdersPage() {
             className="w-full bg-transparent text-sm outline-none"
           />
         </label>
+      </div>
+
+      <div className="mt-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex gap-2 overflow-x-auto pb-1">
+          {FILTERS.map((filter) => {
+            const count = filter.id === "all" ? orders.length : counts[filter.id as keyof typeof counts];
+            const Icon = filter.icon;
+            const selected = status === filter.id;
+            return (
+              <button
+                key={filter.id}
+                type="button"
+                onClick={() => setStatus(filter.id)}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-2 text-sm font-semibold ${
+                  selected ? filter.chip : "border-gray-200 bg-white text-gray-600"
+                }`}
+              >
+                <Icon size={15} />
+                {filter.label} ({count})
+              </button>
+            );
+          })}
+        </div>
         <select
-          value={status}
-          onChange={(event) => setStatus(event.target.value)}
-          className="rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-green-600"
+          value={newestFirst ? "latest" : "oldest"}
+          onChange={(event) => setNewestFirst(event.target.value === "latest")}
+          className="h-10 shrink-0 rounded-full border border-gray-200 bg-white px-3 text-sm font-medium text-gray-600 outline-none"
         >
-          <option value="all">Filter</option>
-          {FLOW.map(([key, label]) => (
-            <option key={key} value={key}>
-              {label}
-            </option>
-          ))}
+          <option value="latest">Sort by: Latest First</option>
+          <option value="oldest">Sort by: Oldest First</option>
         </select>
       </div>
 
-      <div className="mt-4 space-y-3" aria-busy={showSkeleton}>
+      <div className="mt-4 space-y-4" aria-busy={showSkeleton}>
         {showSkeleton && (
           <>
             <p className="sr-only">Loading orders</p>
@@ -457,7 +576,7 @@ export default function OrdersPage() {
             key={order.id}
             expanded={openId === order.id}
             onToggle={() => setOpenId((current) => (current === order.id ? "" : order.id))}
-            onStatusChange={(status) => updateStatus(order.id, status)}
+            onStatusChange={(status, remarks) => updateStatus(order.id, status, remarks)}
             order={{
               id: order.id,
               orderNumber: order.order_number,
@@ -466,6 +585,7 @@ export default function OrdersPage() {
               total: Number(order.total_amount),
               paymentMethod: order.payment_method,
               statusTimes: order.status_times,
+              statusRemarks: order.status_remarks,
               items: order.cart_items.map((item) => {
                 const selling = Number(item.selling_price);
                 const mrp = Number(item.mrp_price) || 0;
@@ -605,42 +725,54 @@ function OrderCardSkeleton({ index }: { index: number }) {
 
 function StatCard({
   label,
-  value,
-  tone,
-  icon,
+  count,
+  total,
+  icon: Icon,
+  iconBox,
+  spark,
+  text,
   loading = false,
+  onClick,
 }: {
   label: string;
-  value: string;
-  tone: Tone;
-  icon: ReactNode;
+  count: number;
+  total: number;
+  icon: typeof Clock;
+  iconBox: string;
+  spark: string;
+  text: string;
   loading?: boolean;
+  onClick: () => void;
 }) {
-  const tones: Record<Tone, string> = {
-    green: "bg-green-50 text-green-700",
-    violet: "bg-violet-50 text-violet-700",
-    sky: "bg-sky-50 text-sky-700",
-    amber: "bg-amber-50 text-amber-700",
-  };
+  const percent = total > 0 ? Math.round((count / total) * 100) : 0;
   return (
-    <article className="rounded-2xl border border-gray-200 bg-white p-4">
+    <button
+      type="button"
+      onClick={onClick}
+      className="rounded-2xl border border-gray-200 bg-white p-4 text-left"
+    >
       <div className="flex items-center justify-between">
-        <span className={`flex h-9 w-9 items-center justify-center rounded-xl ${tones[tone]}`}>{icon}</span>
-        <Spark />
+        <span className={`flex h-9 w-9 items-center justify-center rounded-xl ${iconBox}`}>
+          <Icon size={18} />
+        </span>
+        <Spark className={spark} />
       </div>
-      <p className="mt-4 text-xs font-medium text-gray-500">{label}</p>
+      <p className="mt-4 text-sm font-medium text-gray-600">{label}</p>
       {loading ? (
         <span className="skeleton-shimmer mt-2 block h-7 w-16 rounded" />
       ) : (
-        <p className="mt-1 text-2xl font-bold">{value}</p>
+        <p className="mt-1 flex items-end gap-2">
+          <span className="text-3xl font-bold text-gray-900">{count}</span>
+          <span className={`mb-1 text-xs font-semibold ${text}`}>≈ {percent}%</span>
+        </p>
       )}
-    </article>
+    </button>
   );
 }
 
-function Spark() {
+function Spark({ className }: { className: string }) {
   return (
-    <svg viewBox="0 0 72 28" className="h-7 w-16 text-green-500" aria-hidden>
+    <svg viewBox="0 0 72 28" className={`h-7 w-16 ${className}`} aria-hidden>
       <path
         d="M2 20 C10 20, 14 8, 22 12 S34 24, 42 14 S58 6, 70 10"
         fill="none"
