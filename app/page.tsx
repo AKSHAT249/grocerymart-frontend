@@ -217,8 +217,6 @@ export default function Home() {
     [cart, allProducts]
   );
 
-  console.log("cartItemssssssssssssssss", cartItems)
-
   async function placeOrder(addressId: string) {
     setOrderError("");
     setPlacingOrder(true);

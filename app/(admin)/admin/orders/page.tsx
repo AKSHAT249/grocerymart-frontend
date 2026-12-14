@@ -358,7 +358,6 @@ export default function OrdersPage() {
       const response = await api.get("/api/orders/fetch-all-orders", {
         params: { startDate: fetchWindow.startDate, endDate: fetchWindow.endDate },
       });
-      console.log("orderssssssssssss", response.data)
       if (requestId.current !== id) return;
       const next = asOrderRows(response.data).map(normalizeOrder).filter((order) => order.id);
       if (!monthCache.current && fetchWindow === seed) {
