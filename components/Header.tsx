@@ -3,7 +3,7 @@
 import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { MapPin, Minus, Plus, Search, ShoppingBasket, UserRound, X } from "lucide-react";
+import { ChevronRight, MapPin, Minus, Plus, Search, ShoppingBasket, UserRound, X } from "lucide-react";
 import { useDispatch, useSelector } from "react-redux";
 import { Show, SignInButton, UserButton } from "@clerk/nextjs";
 import { RootState } from "@/lib/store";
@@ -23,6 +23,22 @@ const chargedPrice = (item: { selling_price?: number; price?: number }) => {
   return Number.isFinite(amount) ? amount : 0;
 };
 
+const cartImage = (value?: string) =>
+  value && /^(https?:|\/|data:|blob:)/.test(value) ? value : "";
+
+const SEARCH_HINTS = [
+  "plants",
+  "gift bags",
+  "workout",
+  "stationary",
+  "birthday gifts",
+  "healthy snacks",
+  "bouquet",
+  "fresh fruits",
+  "vegetables",
+  "milk",
+];
+
 type HeaderProps = {
   search?: string;
   onSearch?: (value: string) => void;
@@ -32,11 +48,21 @@ const Header = ({ search, onSearch }: HeaderProps) => {
   const dispatch = useDispatch();
   const router = useRouter();
   const [isCartOpen, setIsCartOpen] = useState(false);
+  const [hintIndex, setHintIndex] = useState(0);
   const [localSearch, setLocalSearch] = useState(search ?? "");
   const userEditedSearch = useRef(false);
   const cart = useSelector((state: RootState) => state.cart.items);
   const cartCount = cart.reduce((total, item) => total + item.quantity, 0);
   const subtotal = cart.reduce((total, item) => total + chargedPrice(item) * item.quantity, 0);
+
+  const query = onSearch ? search ?? "" : localSearch;
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setHintIndex((current) => (current + 1) % SEARCH_HINTS.length);
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (search !== undefined) setLocalSearch(search);
@@ -64,71 +90,124 @@ const Header = ({ search, onSearch }: HeaderProps) => {
   return (
     <>
       <header className="sticky top-0 z-20 w-full border-b border-gray-100 bg-white text-gray-900">
-        <div className="mx-auto flex max-w-7xl items-center gap-3 px-4 py-3 sm:gap-6 sm:px-6">
-          <div className="flex shrink-0 items-center gap-3">
-            <a href="/" className="text-xl font-black tracking-tight text-green-700">
-              dailybasket
-            </a>
-            <div className="hidden min-w-0 sm:block">
-              <p className="text-sm font-semibold text-green-700">Everyday essentials</p>
-              <p className="flex items-center gap-1 text-xs text-gray-500">
-                <MapPin size={13} className="shrink-0" />
+        <div className="mx-auto flex max-w-7xl flex-col gap-3 px-4 py-3 sm:px-6 md:flex-row md:items-center md:gap-5">
+          <div className="flex min-w-0 flex-row items-center justify-between gap-3 md:contents">
+            <div className="flex min-w-0 shrink flex-col">
+              <a href="/" className="block">
+                <img
+                  src="/grocery-mart-logo.png"
+                  alt="Grocery Mart"
+                  className="h-14 w-auto max-w-[calc(100vw-8.5rem)] object-contain object-left sm:h-16 md:h-[4.5rem] md:max-w-[240px]"
+                />
+              </a>
+              <span className="mt-0.5 hidden items-center gap-1 text-xs text-gray-500 md:inline-flex">
+                <MapPin size={12} className="shrink-0 text-green-700" />
                 <span className="truncate">14th Avenue, Gaur City 2</span>
-              </p>
+              </span>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2 md:order-3">
+              <Suspense>
+                <Show when="signed-out">
+                  <SignInButton mode="modal">
+                    <button
+                      type="button"
+                      aria-label="Login"
+                      className="flex h-10 w-10 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-700 shadow-sm transition hover:border-green-600 hover:text-green-700"
+                    >
+                      <UserRound size={20} strokeWidth={1.75} />
+                    </button>
+                  </SignInButton>
+                </Show>
+                <Show when="signed-in">
+                  <UserButton />
+                </Show>
+              </Suspense>
+
+              <button
+                type="button"
+                aria-label={`Cart, ${cartCount} items`}
+                onClick={() => setIsCartOpen(true)}
+                className={`relative h-10 w-10 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-700 shadow-sm transition hover:border-green-600 hover:text-green-700 ${
+                  cartCount > 0 ? "hidden md:flex" : "flex"
+                }`}
+              >
+                <ShoppingBasket size={20} strokeWidth={1.75} />
+                {cartCount > 0 && (
+                  <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-green-700 px-1 text-[10px] font-bold text-white">
+                    {cartCount}
+                  </span>
+                )}
+              </button>
             </div>
           </div>
 
-          <label className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5 focus-within:border-green-600">
+          <label className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-gray-200 px-4 py-2.5 focus-within:border-green-600 md:order-2">
             <Search size={18} className="shrink-0 text-gray-400" />
-            <input
-              value={onSearch ? search ?? "" : localSearch}
-              onChange={(event) => {
-                const value = event.target.value;
-                if (onSearch) onSearch(value);
-                else {
-                  userEditedSearch.current = true;
-                  setLocalSearch(value);
-                }
-              }}
-              placeholder="Search milk, snacks, household items..."
-              className="w-full bg-transparent text-sm outline-none"
-            />
-          </label>
-
-          <div className="flex shrink-0 items-center gap-1 sm:gap-3">
-            <Suspense>
-              <Show when="signed-out">
-                <SignInButton mode="modal">
-                  <button
-                    type="button"
-                    className="flex flex-col items-center gap-0.5 px-2 text-[11px] font-medium text-gray-800 hover:text-green-700"
-                  >
-                    <UserRound size={20} />
-                    Login
-                  </button>
-                </SignInButton>
-              </Show>
-              <Show when="signed-in">
-                <UserButton />
-              </Show>
-            </Suspense>
-
-            <button
-              type="button"
-              onClick={() => setIsCartOpen(true)}
-              className="relative flex flex-col items-center gap-0.5 px-2 text-[11px] font-medium text-gray-800 hover:text-green-700"
-            >
-              <ShoppingBasket size={20} />
-              Cart
-              {cartCount > 0 && (
-                <span className="absolute -right-0.5 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-green-700 px-1 text-[10px] font-bold text-white">
-                  {cartCount}
+            <span className="relative min-w-0 flex-1">
+              <input
+                value={query}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (onSearch) onSearch(value);
+                  else {
+                    userEditedSearch.current = true;
+                    setLocalSearch(value);
+                  }
+                }}
+                aria-label={SEARCH_HINTS[hintIndex]}
+                className="w-full bg-transparent text-sm outline-none"
+              />
+              {!query && (
+                <span
+                  key={hintIndex}
+                  className="search-hint text-gray-400 pointer-events-none text-red absolute inset-0 flex items-center truncate text-sm"
+                >
+                  Search "{SEARCH_HINTS[hintIndex]}"
                 </span>
               )}
-            </button>
-          </div>
+            </span>
+          </label>
         </div>
       </header>
+
+      {cartCount > 0 && (
+        <button
+          type="button"
+          onClick={() => setIsCartOpen(true)}
+          aria-label={`View cart, ${cartCount} ${cartCount === 1 ? "item" : "items"}`}
+          className="fixed bottom-5 left-1/2 z-30 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 rounded-full bg-green-700 py-1.5 pl-1.5 pr-1.5 text-left shadow-lg md:hidden"
+        >
+          <span className="flex shrink-0 items-center">
+            {cart.slice(0, 3).map((item, index) => {
+              const src = cartImage(item.image);
+              return (
+                <span
+                  key={item.id}
+                  className={`flex h-10 w-10 items-center justify-center overflow-hidden rounded-full border-2 border-white bg-green-50 ${
+                    index > 0 ? "-ml-3" : ""
+                  }`}
+                >
+                  {src ? (
+                    <img src={src} alt="" className="h-full w-full object-cover" />
+                  ) : (
+                    <span className="text-lg">🥬</span>
+                  )}
+                </span>
+              );
+            })}
+          </span>
+          <span className="shrink-0 pr-1">
+            <span className="block whitespace-nowrap text-sm font-semibold leading-tight text-white">View Cart</span>
+            <span className="mt-0.5 block whitespace-nowrap text-xs leading-tight text-white/80">
+              {cartCount} {cartCount === 1 ? "Item" : "Items"}
+            </span>
+          </span>
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/40 text-white">
+            <ChevronRight size={20} />
+          </span>
+        </button>
+      )}
 
       <div
         className={`fixed inset-0 z-40 bg-black/40 transition-opacity ${

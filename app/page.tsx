@@ -14,6 +14,7 @@ import { RootState } from "@/lib/store";
 import { increment, decrement, incrementByAmount, decrementByAmount, reset } from "@/lib/features/counter/counterSlice";
 import Header from "@/components/Header";
 import Image from "next/image";
+import { ChevronRight } from "lucide-react";
 interface Product {
   id: string;
   name: string;
@@ -188,7 +189,7 @@ export default function Home() {
   }
 
   useEffect(() => {
-    setCartCount(Object.keys(cart).length);
+    setCartCount(Object.values(cart).reduce((acc, curr) => acc + curr, 0));
   }, [cart])
 
   const cartItems = useMemo(
@@ -336,17 +337,38 @@ export default function Home() {
       </section>
 
       {cartCount > 0 && (
-        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-gray-100 bg-white p-4">
-          <div className="mx-auto flex max-w-7xl items-center justify-between gap-4">
-            <div>
-              <p className="text-sm text-gray-500">{cartCount} items</p>
-              <p className="text-lg font-bold">₹{total.toFixed(2)}</p>
+        <div className="fixed inset-x-0 bottom-20 z-30 w-fit min-w-[50%] max-w-[90%] mx-auto rounded-full bg-green-600 px-2 py-1.5 shadow-lg">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex shrink-0 items-center">
+              {cartItems.slice(-3).map((item, index) => (
+                <span
+                  key={item.id}
+                  className={`relative flex h-10 w-10 items-center justify-center overflow-hidden rounded-full border-2 border-white bg-green-50 ${
+                    index > 0 ? "-ml-3" : ""
+                  }`}
+                  style={{ zIndex: index + 1 }}
+                >
+                  {item.image ? (
+                    <img src={item.image} alt="" className="h-full w-full object-cover" />
+                  ) : (
+                    <span className="text-base">🥬</span>
+                  )}
+                </span>
+              ))}
+            </div>
+            <div className="min-w-0 flex-1">
+              <h2 className="whitespace-nowrap text-base font-bold leading-tight text-white">View cart</h2>
+              <p className="mt-0.5 whitespace-nowrap text-xs font-medium leading-tight text-white/80">
+                {cartCount} {cartCount === 1 ? "item" : "items"}
+              </p>
             </div>
             <button
+              type="button"
+              aria-label="View cart"
               onClick={() => setShowCheckout(true)}
-              className="rounded-xl bg-green-700 px-6 py-3 text-sm font-semibold text-white hover:bg-green-800"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/40 bg-transparent text-white border-0 bg-white/10 backdrop-blur-[54px]"
             >
-              Continue to checkout →
+              <ChevronRight size={20} />
             </button>
           </div>
         </div>
